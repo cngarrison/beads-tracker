@@ -42,6 +42,7 @@ enum IssueSort: String, CaseIterable {
     case priority = "Priority"        // bd list's order: priority, then newest created
     case updated  = "Last Modified"   // most recent change in the issue or a visible descendant
     case created  = "Created"         // newest first
+    case status   = "Status"          // In Progress, Open, Blocked, Deferred, Closed; then priority order
 }
 
 /// Comments fetched for one issue, and the issue's `updated_at` at the time.
@@ -96,6 +97,8 @@ struct IssueListView: View {
     @SceneStorage("needsYouAlways") private var needsYouAlways = false
     @State private var needsYouIDs: Set<String> = []
     @State private var showReviewSettings = false
+    /// Bumped when the user changes the search, scope, sort or a filter, to scroll the list to the top.
+    @State private var scrollToTopTick = 0
     @FocusState private var panelFindFocused: Bool
     
     // Expanded state: computed property works fine with DisclosureGroup
@@ -157,6 +160,14 @@ struct IssueListView: View {
             let latest = latestVisibleChange(flat)
             return newestFirst { latest[$0.id] ?? $0.updatedAt }
         case .created:  return newestFirst { $0.createdAt ?? "" }
+        case .status:
+            let order = ["in_progress", "open", "blocked", "deferred", "closed"]
+            func rank(_ s: String) -> Int { order.firstIndex(of: s) ?? order.count }
+            // `flat` is in priority order; the index keeps that order within a status.
+            return flat.enumerated().sorted { a, b in
+                let ra = rank(a.element.status), rb = rank(b.element.status)
+                return ra != rb ? ra < rb : a.offset < b.offset
+            }.map(\.element)
         }
     }
 
@@ -275,12 +286,12 @@ struct IssueListView: View {
         }
         .onChange(of: workingDirectory) { newDir in workspace.attach(newDir) }
         .onChange(of: refreshTrigger) { _ in refreshAfterOwnChange() }
-        .onChange(of: selectedStatuses)   { _ in applyLocalFilters() }
-        .onChange(of: searchScope)        { _ in applyLocalFilters() }
-        .onChange(of: selectedPriorities) { _ in applyLocalFilters() }
-        .onChange(of: selectedTypes)      { _ in applyLocalFilters() }
-        .onChange(of: titleSearch)        { _ in applyLocalFilters() }
-        .onChange(of: issueSort)          { _ in applyLocalFilters() }
+        .onChange(of: selectedStatuses)   { _ in applyLocalFilters(); scrollToTopTick += 1 }
+        .onChange(of: searchScope)        { _ in applyLocalFilters(); scrollToTopTick += 1 }
+        .onChange(of: selectedPriorities) { _ in applyLocalFilters(); scrollToTopTick += 1 }
+        .onChange(of: selectedTypes)      { _ in applyLocalFilters(); scrollToTopTick += 1 }
+        .onChange(of: titleSearch)        { _ in applyLocalFilters(); scrollToTopTick += 1 }
+        .onChange(of: issueSort)          { _ in applyLocalFilters(); scrollToTopTick += 1 }
         .onChange(of: selectedIDs) { newSelection in
             // Persist selection to SceneStorage
             selectedIDsJSON = encodeIDSet(newSelection)
@@ -419,19 +430,26 @@ struct IssueListView: View {
                        title: "No Issues",
                        message: "This repository has no open issues.")
         } else {
-            List(selection: $selectedIDs) {
-                ForEach(issues) { issue in
-                    issueTreeNode(issue)
+            ScrollViewReader { proxy in
+                List(selection: $selectedIDs) {
+                    ForEach(issues) { issue in
+                        issueTreeNode(issue)
+                    }
+                }
+                .listStyle(.plain)
+                // Double-click (or Return) on a single selected row edits it; rows keep their own
+                // context menus.
+                .contextMenu(forSelectionType: String.self, menu: { _ in }, primaryAction: { ids in
+                    if ids.count == 1, let id = ids.first { openEditor(for: id) }
+                })
+                .focused($listFocused)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // A search/filter/sort change can add rows above the viewport; show the results
+                // from the top. Live store updates don't bump the tick, so they keep position.
+                .onChange(of: scrollToTopTick) { _ in
+                    if let first = issues.first?.id { proxy.scrollTo(first, anchor: .top) }
                 }
             }
-            .listStyle(.plain)
-            // Double-click (or Return) on a single selected row edits it; rows keep their own
-            // context menus.
-            .contextMenu(forSelectionType: String.self, menu: { _ in }, primaryAction: { ids in
-                if ids.count == 1, let id = ids.first { openEditor(for: id) }
-            })
-            .focused($listFocused)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -1403,7 +1421,6 @@ struct IssueDetailCard: View {
     /// When set, the card offers replies and notes, appended to Notes in this workspace.
     var workingDirectory: String? = nil
     var onNotesAppended: (() -> Void)? = nil
-    @State private var isHoveringID = false
     /// The item being replied to; `noteReplyID` for a free note.
     @State private var replyingTo: String? = nil
     @State private var describingChanges = false
@@ -1539,20 +1556,17 @@ struct IssueDetailCard: View {
                         Text(detail.id)
                             .font(.system(.caption, design: .monospaced))
                             .foregroundStyle(.secondary)
-                        if isHoveringID {
-                            Button {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(detail.id, forType: .string)
-                            } label: {
-                                Image(systemName: "doc.on.clipboard")
-                                    .font(.caption2)
-                            }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(.secondary)
-                            .help("Copy issue ID")
+                        Button {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(detail.id, forType: .string)
+                        } label: {
+                            Image(systemName: "doc.on.clipboard")
+                                .font(.caption2)
                         }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.secondary)
+                        .help("Copy issue ID")
                     }
-                    .onHover { inside in isHoveringID = inside }
                     statusBadge
                     priorityBadge
                     if let type_ = detail.issueType {

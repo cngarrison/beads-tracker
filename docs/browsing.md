@@ -17,6 +17,7 @@ the list by:
 - **Last Modified**: most recently changed first. An epic counts the changes to its visible
   children, so it rises when work happens under it.
 - **Created**: newest first
+- **Status**: In Progress first, then Open, Blocked, Deferred and Closed; within a status, priority order
 
 Children are sorted the same way within their parent.
 
