@@ -1882,6 +1882,22 @@ struct IssueDetailCard: View {
     @ViewBuilder
     private func needsYouList(_ items: [ReviewItem]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
+            needsYouHeader(items)
+            needsYouBrief(items)
+            if usesAI { needsYouAIEntries(items) } else { needsYouRuleEntries(items) }
+            needsYouFooter(items)
+        }
+        .padding(10)
+        .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.orange.opacity(0.35)))
+    }
+
+    // The "Needs you" callout is built from these pieces: one big body took the type-checker
+    // ~9.5 s (bt-kch).
+
+    /// Title row: item count, and the brief's model, timer and refresh button.
+    @ViewBuilder
+    private func needsYouHeader(_ items: [ReviewItem]) -> some View {
             HStack(spacing: 6) {
                 Image(systemName: "person.fill.questionmark").foregroundStyle(.orange)
                 Text(usesAI ? "Brief" : "Needs you").font(.caption).fontWeight(.semibold).textCase(.uppercase)
@@ -1916,6 +1932,11 @@ struct IssueDetailCard: View {
                     Text("Built-in rules").font(.caption2).foregroundStyle(.secondary)
                 }
             }
+    }
+
+    /// Brief errors, the stale notice and the brief's summary.
+    @ViewBuilder
+    private func needsYouBrief(_ items: [ReviewItem]) -> some View {
             if usesAI, let error = ai.error(for: detail) {
                 Text(error.message).font(.caption).foregroundStyle(.red)
                 if let url = error.recordURL { recordLink(url) }
@@ -1933,7 +1954,11 @@ struct IssueDetailCard: View {
                 BriefSummaryView(brief: brief)
                 if !items.isEmpty { Divider() }
             }
-            if usesAI {
+    }
+
+    /// The brief's open decisions, and the answered ones in a disclosure.
+    @ViewBuilder
+    private func needsYouAIEntries(_ items: [ReviewItem]) -> some View {
                 // Claude also returns what it judged already answered, so an empty list explains itself.
                 let open = items.filter { !isAnswered($0, notes: detail.notes) }
                 let answered = items.filter { isAnswered($0, notes: detail.notes) }
@@ -1963,7 +1988,11 @@ struct IssueDetailCard: View {
                     }
                     .help("Items Claude judged already answered, with the answer it found")
                 }
-            } else {
+    }
+
+    /// The built-in rules' items, each with a reply.
+    @ViewBuilder
+    private func needsYouRuleEntries(_ items: [ReviewItem]) -> some View {
                 if items.isEmpty {
                     Text("Nothing is waiting on you.").font(.caption).foregroundStyle(.secondary)
                 }
@@ -1981,7 +2010,11 @@ struct IssueDetailCard: View {
                         }
                     }
                 }
-            }
+    }
+
+    /// The Record button and the brief's timing line.
+    @ViewBuilder
+    private func needsYouFooter(_ items: [ReviewItem]) -> some View {
             if usesAI, workingDirectory != nil, !items.isEmpty {
                 let drafted = draftedItems(items.filter { !isAnswered($0, notes: detail.notes) })
                 let count = drafted.count
@@ -2015,10 +2048,6 @@ struct IssueDetailCard: View {
                     if let url = timing.recordURL { recordLink(url) }
                 }
             }
-        }
-        .padding(10)
-        .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.orange.opacity(0.35)))
     }
 
     private func recordLabel(answers: Int, changes: Int) -> String {
