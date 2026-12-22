@@ -1119,7 +1119,7 @@ struct NoteReplyEditor: View {
             GrowingTextEditor(text: $text, minHeight: 54)
                 .focused($focused)
             if let error {
-                Text(error).font(.caption).foregroundStyle(.red)
+                Text(error).font(.caption).foregroundStyle(.red).textSelection(.enabled)
             }
             HStack {
                 Spacer()
@@ -1457,7 +1457,7 @@ struct ReviewSettingsView: View {
                         .controlSize(.small)
                         .disabled(keyInput.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
-                    if let keyError { Text(keyError).font(.caption).foregroundStyle(.red) }
+                    if let keyError { Text(keyError).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
                 }
             }
         }

@@ -426,6 +426,7 @@ struct FreeformUpdatePanel: View {
             }
             if let error {
                 Text(error).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
             }
         }
         .padding(8)

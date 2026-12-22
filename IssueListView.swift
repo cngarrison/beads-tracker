@@ -461,7 +461,7 @@ struct IssueListView: View {
             VStack(spacing: 16) {
                 Image(systemName: "exclamationmark.triangle")
                     .font(.system(size: 36)).foregroundStyle(.orange)
-                Text(error).multilineTextAlignment(.center).foregroundStyle(.secondary)
+                Text(error).multilineTextAlignment(.center).foregroundStyle(.secondary).textSelection(.enabled)
                 Button("Retry") { errorMessage = nil; store?.rebaseline() }.buttonStyle(.bordered)
             }
             .padding().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -649,6 +649,7 @@ struct IssueListView: View {
                     Text(err)
                         .foregroundStyle(.secondary).font(.caption)
                         .multilineTextAlignment(.center)
+                        .textSelection(.enabled)
                 }
                 .padding().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if panelContents.isEmpty {
@@ -2811,7 +2812,7 @@ struct IssueDetailSheet: View {
                 VStack(spacing: 12) {
                     Image(systemName: "exclamationmark.triangle")
                         .font(.system(size: 32)).foregroundStyle(.orange)
-                    Text(err).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    Text(err).foregroundStyle(.secondary).multilineTextAlignment(.center).textSelection(.enabled)
                 }
                 .padding().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -2902,7 +2903,7 @@ struct IssueEditSheet: View {
                 VStack(spacing: 12) {
                     Image(systemName: "exclamationmark.triangle")
                         .font(.system(size: 32)).foregroundStyle(.orange)
-                    Text(err).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    Text(err).foregroundStyle(.secondary).multilineTextAlignment(.center).textSelection(.enabled)
                     Button("Dismiss") { dismiss() }.buttonStyle(.bordered)
                 }
                 .padding().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -3025,7 +3026,7 @@ struct IssueEditSheet: View {
                             }
 
                             if let err = depError {
-                                Text(err).foregroundStyle(.red).font(.caption)
+                                Text(err).foregroundStyle(.red).font(.caption).textSelection(.enabled)
                             }
 
                             HStack(spacing: 6) {
@@ -3081,7 +3082,7 @@ struct IssueEditSheet: View {
                             }
 
                             if let err = commentError {
-                                Text(err).foregroundStyle(.red).font(.caption)
+                                Text(err).foregroundStyle(.red).font(.caption).textSelection(.enabled)
                             }
                             HStack(alignment: .bottom, spacing: 8) {
                                 formTextArea($newCommentText, placeholder: "Add a comment\u{2026}", height: 60)
