@@ -1,5 +1,6 @@
 // IssueListViewTests.swift
-// The issue count above the list (IssueListView.swift), for trees nested by BeadsRunner.buildTree.
+// The issue count above the list, for trees nested by BeadsRunner.buildTree, and the estimated
+// height of a Markdown section before its page is measured (IssueListView.swift).
 
 import Foundation
 
@@ -26,6 +27,29 @@ import Foundation
 
     test("IssueListView: an empty list counts none") {
         check(countText([]), "0 issues")
+    }
+
+    test("IssueListView: a section's estimated height follows its text") {
+        let line = estimatedMarkdownHeight("One line", width: 400)
+        check(estimatedMarkdownHeight("One line\n\n\nAnother", width: 400), line * 2)   // blank lines add nothing
+        check(estimatedMarkdownHeight("", width: 400) > 0, true)
+
+        let long = String(repeating: "words that wrap ", count: 40)
+        check(estimatedMarkdownHeight(long, width: 400) > line * 5, true)
+        check(estimatedMarkdownHeight(long, width: 280) > estimatedMarkdownHeight(long, width: 800), true)
+    }
+
+    test("IssueListView: links count only their text, and numbered lines count as list items") {
+        let link = "[Guide](https://example.com/a/long/address/that/is/not/shown/in/the/panel/at/all.html)"
+        check(estimatedMarkdownHeight("- \(link)", width: 280), estimatedMarkdownHeight("- Guide", width: 280))
+        check(estimatedMarkdownHeight("1. Step", width: 400), estimatedMarkdownHeight("- Step", width: 400))
+    }
+
+    test("IssueListView: code blocks count every line, and one left open still counts") {
+        let two = estimatedMarkdownHeight("```\na\nb\n```", width: 400)
+        let three = estimatedMarkdownHeight("```\na\n\nb\n```", width: 400)
+        check(three > two, true)   // unlike in text, a blank line shows
+        check(estimatedMarkdownHeight("```\na\nb", width: 400), two)
     }
 }
 

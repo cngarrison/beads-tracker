@@ -2177,10 +2177,10 @@ struct MarkdownBody: View {
     var findKey: String = ""
     var findTerm: String = ""
     var flagged: [String] = []
-    @State private var renderedHeight: CGFloat = 40
+    @State private var renderedHeight: CGFloat? = nil   // nil until the page is measured
     var body: some View {
         MarkdownWebView(markdown: markdown, findKey: findKey, findTerm: findTerm, flagged: flagged, height: $renderedHeight)
-            .frame(height: renderedHeight)
+            .frame(height: renderedHeight ?? estimatedMarkdownHeight(markdown, width: MarkdownWebView.lastWidth))
     }
 }
 
@@ -2190,7 +2190,7 @@ struct MarkdownSection: View {
     var findKey: String = ""       // this section's place in Find in details; "" = not searched
     var findTerm: String = ""
     var flagged: [String] = []
-    @State private var renderedHeight: CGFloat = 40
+    @State private var renderedHeight: CGFloat? = nil   // nil until the page is measured
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -2200,7 +2200,7 @@ struct MarkdownSection: View {
                 .foregroundStyle(.secondary)
                 .textCase(.uppercase)
             MarkdownWebView(markdown: markdown, findKey: findKey, findTerm: findTerm, flagged: flagged, height: $renderedHeight)
-                .frame(height: renderedHeight)
+                .frame(height: renderedHeight ?? estimatedMarkdownHeight(markdown, width: MarkdownWebView.lastWidth))
         }
     }
 }
@@ -2220,7 +2220,9 @@ struct MarkdownWebView: NSViewRepresentable {
     var findKey: String = ""       // identifies this view to the find navigator
     var findTerm: String = ""      // highlighted with <mark> wherever it occurs
     var flagged: [String] = []     // quotes whose blocks are highlighted as "Needs you"
-    @Binding var height: CGFloat
+    @Binding var height: CGFloat?
+    /// Width of the last page measured: near enough for estimating the next one's height.
+    static var lastWidth: CGFloat = 370
     @Environment(\.findNavigator) private var findNavigator
 
     func makeCoordinator() -> Coordinator { Coordinator(height: $height) }
@@ -2260,7 +2262,7 @@ struct MarkdownWebView: NSViewRepresentable {
     }
 
     class Coordinator: NSObject, WKNavigationDelegate {
-        @Binding var height: CGFloat
+        @Binding var height: CGFloat?
         var loadedMarkdown: String? = nil
         var loadedDark = false
         var isLoaded = false
@@ -2271,15 +2273,20 @@ struct MarkdownWebView: NSViewRepresentable {
         var findTerm = ""
         var flagged: [String] = []
         private var applied: (String, [String])? = nil
-        init(height: Binding<CGFloat>) { _height = height }
+        init(height: Binding<CGFloat?>) { _height = height }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             isLoaded = true
             applied = nil
             applyHighlights(webView)
-            webView.evaluateJavaScript("document.documentElement.scrollHeight") { result, _ in
+            // Not scrollHeight: that is never less than the view's own height, so a section that
+            // started too tall, or whose text got shorter, would keep a gap below it.
+            webView.evaluateJavaScript("Math.ceil(document.documentElement.getBoundingClientRect().height)") { result, _ in
                 if let h = result as? CGFloat {
-                    DispatchQueue.main.async { self.height = max(20, h) }
+                    DispatchQueue.main.async {
+                        if webView.frame.width > 0 { MarkdownWebView.lastWidth = webView.frame.width }
+                        self.height = max(20, h)
+                    }
                 }
             }
         }
@@ -2321,6 +2328,39 @@ struct MarkdownWebView: NSViewRepresentable {
             return box.minY >= visible.minY && box.maxY <= visible.maxY
         }
     }
+}
+
+/// Rough height of rendered Markdown, used until its page has loaded and been measured. The
+/// detail panel's LazyVStack loses its scroll position when cards above the visible part grow a
+/// lot, so a section must start near its final height (bt-1gj). The numbers follow markdownHTML's
+/// styles; convertMarkdownToHTML makes each source line its own block.
+func estimatedMarkdownHeight(_ markdown: String, width: CGFloat) -> CGFloat {
+    let lineHeight: CGFloat = 20
+    func textLines(_ count: Int, charWidth: CGFloat, indent: CGFloat = 0) -> CGFloat {
+        max(1, (CGFloat(count) * charWidth / max(60, width - indent)).rounded(.up))
+    }
+    var height: CGFloat = 0
+    var inCode = false
+    // A link shows only its text.
+    let shown = markdown.replacingOccurrences(of: #"\[([^\]]+)\]\([^)]+\)"#, with: "$1", options: .regularExpression)
+    for line in shown.components(separatedBy: "\n") {
+        if line.hasPrefix("```") {
+            inCode.toggle()
+            if inCode { height += 33 }   // the block's padding, border and margins
+        } else if inCode {
+            height += textLines(line.count, charWidth: 6.7, indent: 26) * lineHeight
+        } else if line.trimmingCharacters(in: .whitespaces).isEmpty {
+            continue   // its margins collapse into its neighbours'
+        } else if line.hasPrefix("#") {
+            height += textLines(line.count, charWidth: 7.5) * 22 + 13
+        } else if line.hasPrefix("- ") || line.hasPrefix("* ")
+                    || line.range(of: #"^\d+\. "#, options: .regularExpression) != nil {
+            height += textLines(line.count, charWidth: 6.6, indent: 18) * lineHeight + 2
+        } else {
+            height += textLines(line.count, charWidth: 6.6) * lineHeight + 6.5
+        }
+    }
+    return max(lineHeight, height)
 }
 
 // MARK: - Markdown → HTML
