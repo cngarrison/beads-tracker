@@ -2232,6 +2232,17 @@ struct MarkdownWebView: NSViewRepresentable {
         prefs.allowsContentJavaScript = true
         let config = WKWebViewConfiguration()
         config.defaultWebpagePreferences = prefs
+        // Reports the page's size when it changes, so the section follows the panel's width. In
+        // its own content world, out of reach of anything in the page.
+        config.userContentController.addUserScript(WKUserScript(
+            source: """
+            new ResizeObserver(function () {
+              var box = document.documentElement.getBoundingClientRect();
+              window.webkit.messageHandlers.btSize.postMessage([box.width, Math.ceil(box.height)]);
+            }).observe(document.documentElement);
+            """,
+            injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
+        config.userContentController.add(PageSizeHandler(context.coordinator), contentWorld: .defaultClient, name: "btSize")
         let webView = NonScrollingWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
         webView.setValue(false, forKey: "drawsBackground")
@@ -2258,6 +2269,17 @@ struct MarkdownWebView: NSViewRepresentable {
             webView.loadHTMLString(markdownHTML(markdown, dark: isDark), baseURL: nil)
         } else if c.isLoaded {
             c.applyHighlights(webView)
+        }
+    }
+
+    /// Passes size reports on to the coordinator, which WebKit would otherwise keep alive.
+    private class PageSizeHandler: NSObject, WKScriptMessageHandler {
+        weak var coordinator: Coordinator?
+        init(_ coordinator: Coordinator) { self.coordinator = coordinator }
+
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard let size = message.body as? [Double], size.count == 2 else { return }
+            coordinator?.pageResized(width: size[0], height: size[1])
         }
     }
 
@@ -2289,6 +2311,16 @@ struct MarkdownWebView: NSViewRepresentable {
                     }
                 }
             }
+        }
+
+        /// The text has rewrapped, usually because the panel's width changed (bt-jma). Reports from
+        /// before the page has finished loading are left to didFinish, and a view being moved
+        /// between windows can briefly have no width.
+        func pageResized(width: CGFloat, height newHeight: CGFloat) {
+            guard isLoaded, width > 0 else { return }
+            MarkdownWebView.lastWidth = width
+            let newHeight = max(20, newHeight)
+            if height != newHeight { height = newHeight }
         }
 
         /// Highlights don't change the layout, so the measured height stays valid.
