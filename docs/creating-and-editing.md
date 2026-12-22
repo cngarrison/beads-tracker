@@ -87,7 +87,9 @@ The sheet also has:
 - **Dependencies**: add one by typing an issue ID and picking its type (blocks, tracks,
   related, parent-child or discovered-from), or remove one with its button. These are applied
   straight away.
-- **Notes**: saved with the other fields when you click **Save**. To add a signed, dated line
+- **Notes**: saved with the other fields when you click **Save**. If you edited them and they
+  have also changed elsewhere since you opened the sheet (a reply, or an agent's note), nothing
+  is saved and the sheet says so, so that neither version is lost. To add a signed, dated line
   without opening the sheet, use the note button on a card instead (see
   [Reply in Notes](reviewing.md#reply-in-notes)).
 - **Comments**: type a comment and click **Add**. If you click **Save** with a comment typed but

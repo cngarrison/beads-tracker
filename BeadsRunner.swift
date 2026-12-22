@@ -164,45 +164,59 @@ enum BeadsRunner {
 
     // MARK: Update
 
-    /// Update an issue.  `original` is the field state when the form was first loaded;
-    /// any field that was non-empty originally but is now empty will be explicitly cleared
-    /// by passing the flag with an empty string.
-    static func update(id: String, fields: IssueFormFields, original: IssueFormFields = IssueFormFields(), workingDirectory: String) throws {
-        var args = ["bd", "update", id]
-        // Title is always passed (required field)
-        args += ["--title", fields.title]
-        // Type and priority are always sent (pickers always have a value)
-        args += ["--type", fields.typeName]
-        args += ["--priority", fields.priority.rawValue]
-
-        // Helper: pass a flag when the field is non-empty (set/update) OR was originally
-        // non-empty but is now empty (explicit clear).  Fields that were always empty are
-        // omitted so we don't accidentally blank data that was never loaded into the form.
-        func shouldPass(_ current: String, _ orig: String) -> Bool {
-            !current.isEmpty || !orig.isEmpty
-        }
-
-        if shouldPass(fields.description,        original.description)        { args += ["--description", fields.description] }
-        if shouldPass(fields.assignee,            original.assignee)            { args += ["--assignee",     fields.assignee] }
-        if shouldPass(fields.designNotes,         original.designNotes)         { args += ["--design",       fields.designNotes] }
-        if shouldPass(fields.acceptanceCriteria,  original.acceptanceCriteria)  { args += ["--acceptance",   fields.acceptanceCriteria] }
-        if shouldPass(fields.notes,               original.notes)               { args += ["--notes",        fields.notes] }
-        // Labels — split on comma, trim whitespace, pass each with --set-labels.
-        // Pass the flag (even empty) when labels were originally set, so clearing them works.
-        if shouldPass(fields.labels, original.labels) {
-            let labelList = fields.labels.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-            for label in labelList {
-                args += ["--set-labels", label]
+    /// Saves the edit form. `original` is the field state when the form was loaded; only fields
+    /// that differ from it are sent, so a save doesn't undo changes made elsewhere since.
+    static func update(id: String, fields: IssueFormFields, original: IssueFormFields, workingDirectory: String) throws {
+        var fields = fields
+        if fields.notes != original.notes {
+            // Replacing notes needs --force, which would silently drop a reply or an agent's
+            // note added while the form was open. Checked before anything is written.
+            let current = try showDetail(id: id, workingDirectory: workingDirectory).notes ?? ""
+            if current == fields.notes {
+                fields.notes = original.notes   // already saved by an earlier, partly failed Save
+            } else if current != original.notes {
+                throw BeadsError.commandFailed("Nothing was saved: the notes have changed since you opened this issue. "
+                    + "Copy your version of the notes, then cancel and open the issue again to add it.")
             }
+        }
+        for flags in updateFlags(fields: fields, original: original) {
+            try update(id: id, flags: flags, workingDirectory: workingDirectory)
+        }
+    }
+
+    /// The flags of each `bd update` that saving the form takes; none when nothing has changed.
+    static func updateFlags(fields: IssueFormFields, original: IssueFormFields) -> [[String]] {
+        var flags: [String] = []
+        func add(_ flag: String, _ value: String, _ old: String) {
+            if value != old { flags += [flag, value] }   // an empty value clears the field
+        }
+        add("--title",       fields.title,              original.title)
+        add("--type",        fields.typeName,           original.typeName)
+        add("--priority",    fields.priority.rawValue,  original.priority.rawValue)
+        add("--description", fields.description,        original.description)
+        add("--assignee",    fields.assignee,           original.assignee)
+        add("--design",      fields.designNotes,        original.designNotes)
+        add("--acceptance",  fields.acceptanceCriteria, original.acceptanceCriteria)
+
+        func labels(_ text: String) -> [String] {
+            text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        }
+        let newLabels = labels(fields.labels)
+        if newLabels != labels(original.labels) {
+            // An empty --set-labels removes them all.
+            for label in newLabels.isEmpty ? [""] : newLabels { flags += ["--set-labels", label] }
         }
         // Note: --external-ref and --deps are intentionally omitted since
         // we cannot pre-populate them from the JSON response and would wipe existing data.
 
-        let (stdout, stderr, status) = try run(args, in: workingDirectory)
-        if status != 0 {
-            let msg = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-            throw BeadsError.commandFailed(msg.isEmpty ? stdout.trimmingCharacters(in: .whitespacesAndNewlines) : msg)
+        var commands = flags.isEmpty ? [] : [flags]
+        // Notes go on their own: --force would also override bd's claim and close checks.
+        if fields.notes.isEmpty, !original.notes.isEmpty {
+            commands.append(["--clear-notes"])
+        } else if fields.notes != original.notes {
+            commands.append(original.notes.isEmpty ? ["--notes", fields.notes] : ["--notes", fields.notes, "--force"])
         }
+        return commands
     }
 
     // MARK: Update Flags

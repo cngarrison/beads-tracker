@@ -24,8 +24,6 @@ Pull requests are very welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for how t
 
 - **Preferences panel** (`⌘ ,`): `bd` binary path, default type, priority and assignee (`bt-hr9`).
 - **Menu bar extra** for quick issue creation (`bt-b7j`).
-- **System notification** when an issue is created (`bt-09p`).
-- **`bd create --dry-run` preview** before submitting (`bt-312`).
 - **Real progress bar** while a large workspace loads (`bt-sf4`).
 - **A CommonMark library** in place of the hand-rolled Markdown renderer (`bt-dw4`).
 - **Tabs**: projects as native macOS tabs (`bt-5od.3`).
