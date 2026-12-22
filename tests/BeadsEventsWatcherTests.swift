@@ -52,6 +52,24 @@ import Foundation
         check(run.watcher.isLive, true)
         await run.stop()
     }
+
+    test("BeadsEventsWatcher: retry delays double up to a minute") {
+        check((1...8).map(BeadsEventsWatcher.retryDelay), [1.5, 3, 6, 12, 24, 48, 60, 60])
+        check(BeadsEventsWatcher.retryDelay(afterFailures: 5000), 60)
+    }
+
+    await asyncTest("BeadsEventsWatcher: a failing bd is Manual until a retry works") {
+        let run = try WatcherRun(output: [0: [event(1)]])
+        try run.setFailing(true)
+        run.start()
+        await waitUntil("the first retry") { run.tails.count == 2 }
+        check(run.watcher.isLive, false)   // launched again, but not yet known to work
+        try run.setFailing(false)
+        await waitUntil("the event") { run.received == [1] }
+        check(run.watcher.isLive, true)
+        check(run.tails.count, 3)
+        await run.stop()
+    }
 }
 
 /// One `bd events tail` line, with the fields the watcher needs.
@@ -79,6 +97,7 @@ private func truncated(head: Int) -> String {
     #!/bin/sh
     echo "$$ $*" >> calls
     if [ "$1 $2 $3 $5" = "events tail --since --follow" ]; then
+        if [ -f failing ]; then /bin/sleep 0.3; exit 1; fi
         if [ -f "since-$4" ]; then
             if /usr/bin/grep -q events_journal_truncated "since-$4"; then
                 if [ "$6" = "--json" ]; then /bin/cat "since-$4"; else echo "Error: events journal truncated" >&2; fi
@@ -99,6 +118,12 @@ private func truncated(head: Int) -> String {
         let bd = TestIsolation.bin.appendingPathComponent("bd")
         try Data(Self.fakeBD.utf8).write(to: bd)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bd.path)
+    }
+
+    /// While failing, each tail runs for a moment and then exits with an error.
+    func setFailing(_ failing: Bool) throws {
+        let marker = workspace.appendingPathComponent("failing")
+        if failing { try Data().write(to: marker) } else { try FileManager.default.removeItem(at: marker) }
     }
 
     func start() {

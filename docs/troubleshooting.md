@@ -27,7 +27,9 @@ journal can be turned on:
 bd config set events-journal true
 ```
 
-Then click **Refresh**. The `[events]` lines in the log file (below) show what went wrong.
+The app keeps trying by itself, at first after a second or two and then up to a minute apart, and
+goes back to **Live** once `bd` works again, for example when its server is back. Click
+**Refresh** to re-read the list in the meantime. The `[events]` lines in the log file (below) show what went wrong.
 
 ## A change made elsewhere doesn't show
 

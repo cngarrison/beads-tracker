@@ -159,8 +159,12 @@ final class BeadsEventsWatcher: ObservableObject {
     /// value it was started under and bails if it no longer matches, so an in-flight
     /// start() superseded by a newer one can't spawn a second, orphaned tail process.
     private var generation = 0
+    /// Tails that failed since one last worked (see `markHealthy`).
     private var consecutiveFailures = 0
-    private let maxConsecutiveFailures = 3
+    /// How long a tail must stay up to count as working when no events arrive. bd gives up
+    /// on an unreachable server in about a second, but takes 30 if one accepts the connection
+    /// and never answers.
+    private static let healthyAfter: TimeInterval = 35
     private var onEvent: ((JournalEvent) -> Void)?
     private var onResync: (() -> Void)?
 
@@ -397,21 +401,39 @@ final class BeadsEventsWatcher: ObservableObject {
             try p.run()
             process = p
             TailProcessRegistry.shared.register(p, for: instanceID)
-            isLive = true
-            consecutiveFailures = 0
             BTLog.log("spawnTailProcess OK pid=\(p.processIdentifier)", category: "events")
-            maybeShowFirstEnableToast()
+            // Launching proves little: bd starts, then exits if it can't reach the database. A
+            // first try is shown as Live at once, but a retry must work first (bt-0qs).
+            if consecutiveFailures == 0 {
+                isLive = true
+                maybeShowFirstEnableToast()
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.healthyAfter) { [weak self, weak p] in
+                guard let self, let p, self.process === p else { return }
+                self.markHealthy()
+            }
         } catch {
             process = nil
             isLive = false
             BTLog.log("spawnTailProcess THREW: \(error)", category: "events")
-            registerFailureAndMaybeRetry()
+            registerFailureAndRetry()
         }
+    }
+
+    /// The tail works: it delivered an event, or has stayed up for a while.
+    private func markHealthy() {
+        guard consecutiveFailures > 0 || !isLive else { return }
+        BTLog.log("[\(instanceID)] tail working again after \(consecutiveFailures) failure(s)", category: "events")
+        consecutiveFailures = 0
+        isLive = true
+        maybeShowFirstEnableToast()
     }
 
     private func handle(_ record: TailRecord) {
         switch record {
         case .event(let event):
+            // An event can still be read just after its tail has exited.
+            if process != nil { markHealthy() }
             scheduleCheckpoint(event.seq)
             onEvent?(event)
         case .truncated(let trunc):
@@ -425,6 +447,7 @@ final class BeadsEventsWatcher: ObservableObject {
 
         terminateProcess()
         isLive = false
+        consecutiveFailures = 0   // bd answered, so its exit wasn't a failure
 
         if let head = trunc.head {
             // Resume following from the reported head rather than replaying full history.
@@ -444,19 +467,20 @@ final class BeadsEventsWatcher: ObservableObject {
         process = nil
         TailProcessRegistry.shared.unregister(instanceID)
         isLive = false
-        registerFailureAndMaybeRetry()
+        registerFailureAndRetry()
     }
 
-    private func registerFailureAndMaybeRetry() {
+    /// Seconds to wait before the next try: 1.5, doubling up to a minute.
+    nonisolated static func retryDelay(afterFailures failures: Int) -> TimeInterval {
+        min(60, 1.5 * pow(2, Double(failures - 1)))
+    }
+
+    /// Never gives up, so live updates return by themselves once bd works again, such as when
+    /// its server comes back. Until then the workspace is in Manual.
+    private func registerFailureAndRetry() {
         consecutiveFailures += 1
-        BTLog.log("registerFailureAndMaybeRetry consecutiveFailures=\(consecutiveFailures)/\(maxConsecutiveFailures)", category: "events")
-        guard consecutiveFailures <= maxConsecutiveFailures else {
-            // Give up for this workspace session — fall back to manual-refresh mode.
-            BTLog.log("giving up permanently for this session (workingDirectory=\(workingDirectory))", category: "events")
-            intentionallyStopped = true
-            return
-        }
-        let delay = Double(consecutiveFailures) * 1.5
+        let delay = Self.retryDelay(afterFailures: consecutiveFailures)
+        BTLog.log("[\(instanceID)] tail failed \(consecutiveFailures) time(s) in a row, retrying in \(delay)s", category: "events")
         let dir = workingDirectory
         let gen = generation
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
