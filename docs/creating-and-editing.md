@@ -25,6 +25,10 @@ Issue** as usual. **Edit Description** goes back to your text to change it and t
 - **Possible duplicates.** If existing issues, open or closed, look like they already cover
   the same thing, a banner lists them with Claude's reason. **Link as Related** adds a
   `related:` dependency on that issue.
+- **Suggestions, if you ask.** If your description asks for ideas (*"suggest something more
+  intuitive"*), a list of Claude's own appears above the form's fields. **Add to Design** puts
+  one in the design notes, marked as a suggestion from Claude; the rest aren't saved with the
+  issue. **Dismiss** hides the list.
 - **Your original text is kept.** It is put in the new issue's **Notes**, quoted under
   "Original request from *your initials*, *date*", so nothing you wrote is lost.
 - **Only real issue ids.** Claude gets a list of this project's issues to link to: every issue

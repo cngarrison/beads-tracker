@@ -19,6 +19,9 @@ struct IssueProposal {
     var duplicates: [DuplicateCandidate]
     /// Ids Claude returned that were not in the list sent, so were left out.
     var droppedIDs: [String]
+    /// Claude's own ideas, only when the request asked for some. Shown for the user to pick
+    /// from, not put in the form, so they are never mistaken for the user's decisions.
+    var suggestions: [String]
 }
 
 enum FreeformCreate {
@@ -121,6 +124,13 @@ enum FreeformCreate {
         one-sentence reason. Do not repeat the parent here.
         - duplicates: existing issues, open or closed, that may already cover the same problem \
         or work, each with a one-sentence reason. Empty when none is a close match.
+        - suggestions: only when the request asks for ideas or suggestions ("suggest something \
+        better", "any ideas?", "what would you call it?"): two to four different answers of your \
+        own, best first, each one or two sentences, concrete enough to use as is, and respecting \
+        what \(who) says they dislike. You see only the request and the issue list, not the \
+        code, so leave out ideas that depend on how the code works. Still say in the description \
+        that \(who) wants suggestions, but do not put your own there or in design. Empty when \
+        the request does not ask.
         """
     }
 
@@ -154,9 +164,10 @@ enum FreeformCreate {
                 "parent":      ["type": "string"],
                 "links":       ["type": "array", "items": linkSchema],
                 "duplicates":  ["type": "array", "items": duplicateSchema],
+                "suggestions": ["type": "array", "items": ["type": "string"]],
             ],
             "required": ["title", "description", "type", "priority", "labels", "design", "acceptance",
-                         "parent", "links", "duplicates"],
+                         "parent", "links", "duplicates", "suggestions"],
             "additionalProperties": false,
         ]
     }
@@ -207,7 +218,10 @@ enum FreeformCreate {
             guard let id = checked(str(d["id"])), let issue = known[id] else { return nil }
             return DuplicateCandidate(id: id, title: issue.title, status: issue.status, reason: str(d["reason"]))
         }
+        var seenSuggestions = Set<String>()
+        let suggestions = (parsed["suggestions"] as? [String] ?? []).map { str($0) }
+            .filter { !$0.isEmpty && seenSuggestions.insert($0).inserted }
         if !dropped.isEmpty { BTLog.log("dropped unknown ids: \(dropped.joined(separator: ", "))", category: "freeform") }
-        return IssueProposal(fields: f, duplicates: duplicates, droppedIDs: dropped)
+        return IssueProposal(fields: f, duplicates: duplicates, droppedIDs: dropped, suggestions: suggestions)
     }
 }

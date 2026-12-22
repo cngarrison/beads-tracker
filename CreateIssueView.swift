@@ -278,6 +278,7 @@ struct CreateIssueView: View {
     @State private var filledByClaude  = false
     @State private var duplicates: [DuplicateCandidate] = []
     @State private var droppedIDs: [String] = []
+    @State private var suggestions: [String] = []
     @State private var availableTypes: [String] = []
 
     private var canSubmit: Bool {
@@ -333,7 +334,13 @@ struct CreateIssueView: View {
             } else {
                 if filledByClaude { filledBanner }
                 if !duplicates.isEmpty { duplicatesBanner }
-                ScrollView { IssueFormContent(fields: $draftManager.fields, availableTypes: availableTypes).padding() }
+                ScrollView {
+                    VStack(spacing: 0) {
+                        // Scrolls with the form: several long suggestions would leave it no room.
+                        if !suggestions.isEmpty { suggestionsBanner }
+                        IssueFormContent(fields: $draftManager.fields, availableTypes: availableTypes).padding()
+                    }
+                }
                 Divider()
                 bottomBar
             }
@@ -465,6 +472,33 @@ struct CreateIssueView: View {
         .background(Color.orange.opacity(0.08))
     }
 
+    /// Ideas Claude offered because the description asked for some.
+    private var suggestionsBanner: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Label("Claude\u{2019}s suggestions, as you asked:", systemImage: "lightbulb")
+                    .fontWeight(.medium).foregroundStyle(.purple)
+                Spacer()
+                Button("Dismiss") { suggestions = [] }
+                    .buttonStyle(.bordered).controlSize(.small)
+            }
+            ForEach(suggestions, id: \.self) { s in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(s).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    let added = draftManager.fields.designNotes.contains(s)
+                    Button(added ? "Added" : "Add to Design") { addSuggestion(s) }
+                        .buttonStyle(.bordered).controlSize(.small)
+                        .disabled(added)
+                        .help("Add this suggestion to Design Notes")
+                }
+            }
+        }
+        .padding(.horizontal).padding(.vertical, 8)
+        .background(Color.purple.opacity(0.08))
+    }
+
     @ViewBuilder
     private var draftBanner: some View {
         HStack(spacing: 10) {
@@ -528,6 +562,7 @@ struct CreateIssueView: View {
         filledByClaude = false
         duplicates = []
         droppedIDs = []
+        suggestions = []
     }
 
     private func clearForm() { clearFormFields(); createdIssueID = nil }
@@ -542,6 +577,12 @@ struct CreateIssueView: View {
     private func addRelated(_ id: String) {
         let deps = draftManager.fields.dependencies.trimmingCharacters(in: .whitespaces)
         draftManager.fields.dependencies = deps.isEmpty ? "related:\(id)" : deps + ", related:\(id)"
+    }
+
+    /// Adds a suggestion to Design Notes, marked as Claude's so it doesn't read as already decided.
+    private func addSuggestion(_ s: String) {
+        let design = draftManager.fields.designNotes.trimmingCharacters(in: .whitespacesAndNewlines)
+        draftManager.fields.designNotes = (design.isEmpty ? "" : design + "\n\n") + "Suggestion from Claude: \(s)"
     }
 
     /// Asks Claude to turn the description into form fields, then shows the form to check.
@@ -570,6 +611,7 @@ struct CreateIssueView: View {
                 draftManager.fields = proposal.fields
                 duplicates = proposal.duplicates
                 droppedIDs = proposal.droppedIDs
+                suggestions = proposal.suggestions
                 filledByClaude = true
                 mode = .form
             } catch {
