@@ -41,6 +41,10 @@ When the question is numbered or lettered in the issue (`(3)`, `2.`, `b)`, `Q4`)
 keeps that label, so your agents can tell which question it answers. Items that already have a
 reply like this are marked ✓.
 
+What you type is kept until you add it or click **Cancel** (`Esc`): you can select another issue,
+or quit, and the reply is open again when you come back to the issue. You can have several
+replies open at once; `⌘↵` and `Esc` apply to the one you are typing in.
+
 Replies only ever add to Notes; nothing else in the issue changes, and you don't need to open
 the edit sheet. (With the Claude brief, an answer can also make a change you tick; see below.)
 

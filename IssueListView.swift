@@ -1594,8 +1594,9 @@ struct IssueDetailCard: View {
     /// When set, the card offers replies and notes, appended to Notes in this workspace.
     var workingDirectory: String? = nil
     var onNotesAppended: (() -> Void)? = nil
-    /// The item being replied to; `noteReplyID` for a free note.
-    @State private var replyingTo: String? = nil
+    @ObservedObject private var replies = ReplyDraftStore.shared
+    /// The draft just opened from this card, whose editor takes the focus.
+    @State private var openedReply: ObjectIdentifier? = nil
     @State private var describingChanges = false
     @AppStorage("replyInitials") private var storedInitials: String = ""
     @AppStorage("needsYouSource") private var needsYouSource: String = "rules"
@@ -1603,8 +1604,6 @@ struct IssueDetailCard: View {
     @State private var isRecording = false
     @State private var showAnswered = false
     @State private var recordError: String? = nil
-
-    private static let noteReplyID = "\u{1F}note"
 
     private var usesAI: Bool { needsYouSource == "haiku" }
 
@@ -1619,6 +1618,30 @@ struct IssueDetailCard: View {
     /// Quotes to highlight in a section: the items still waiting on you.
     private func flagged(_ section: String, in items: [ReviewItem]) -> [String] {
         items.filter { $0.section == section && !isAnswered($0, notes: detail.notes) }.map(\.quote)
+    }
+
+    private var replyDrafts: [ReplyDraft] {
+        guard let dir = workingDirectory else { return [] }
+        return replies.drafts(workspace: dir, issueID: detail.id)
+    }
+
+    /// Drafts with no question on the card to sit under: notes, and replies whose question is
+    /// not shown (Needs you is off or uses Claude, or the question's text has changed).
+    private func looseDrafts(_ items: [ReviewItem]) -> [ReplyDraft] {
+        let shown = needsYouMode && !usesAI ? Set(items.map(\.id)) : []
+        return replyDrafts.filter { draft in draft.item.map { !shown.contains($0) } ?? true }
+    }
+
+    private func openReply(to item: ReviewItem? = nil) {
+        guard let dir = workingDirectory else { return }
+        openedReply = ObjectIdentifier(replies.open(workspace: dir, issueID: detail.id, item: item?.id,
+                                                    ref: item?.replyRef, label: item?.label))
+    }
+
+    private func replyEditor(_ draft: ReplyDraft) -> some View {
+        NoteReplyEditor(draft: draft, initials: replyInitials(storedInitials),
+                        takesFocus: openedReply == ObjectIdentifier(draft),
+                        onSubmit: { try await appendReply($0, ref: draft.ref, label: draft.label) })
     }
 
     private func appendReply(_ answer: String, ref: String?, label: String? = nil) async throws {
@@ -1752,7 +1775,7 @@ struct IssueDetailCard: View {
                     Spacer()
                     if workingDirectory != nil {
                         Button {
-                            replyingTo = Self.noteReplyID
+                            openReply()
                         } label: {
                             Image(systemName: "text.append")
                         }
@@ -1851,11 +1874,7 @@ struct IssueDetailCard: View {
 
             let items = reviewItems
 
-            if replyingTo == Self.noteReplyID, workingDirectory != nil {
-                NoteReplyEditor(prefix: "\(replyInitials(storedInitials)) \(replyDateStamp()):",
-                                onSubmit: { try await appendReply($0, ref: nil) },
-                                onCancel: { replyingTo = nil })
-            }
+            ForEach(looseDrafts(items)) { replyEditor($0) }
 
             if describingChanges, let dir = workingDirectory {
                 FreeformUpdatePanel(detail: detail, workingDirectory: dir, initials: replyInitials(storedInitials),
@@ -2068,16 +2087,14 @@ struct IssueDetailCard: View {
                     Text("Nothing is waiting on you.").font(.caption).foregroundStyle(.secondary)
                 }
                 ForEach(items) { item in
+                    let draft = replyDrafts.first { $0.item == item.id }
                     VStack(alignment: .leading, spacing: 6) {
                         ReviewItemRow(item: item,
                                       answered: isAnswered(item, notes: detail.notes),
-                                      isReplying: replyingTo == item.id || workingDirectory == nil,
-                                      onReply: { replyingTo = item.id })
-                        if replyingTo == item.id {
-                            NoteReplyEditor(prefix: "\(replyInitials(storedInitials)) \(replyDateStamp()) (re: \(replyReference(item.replyRef, label: item.label))):",
-                                            onSubmit: { try await appendReply($0, ref: item.replyRef, label: item.label) },
-                                            onCancel: { replyingTo = nil })
-                                .padding(.leading, 22)
+                                      isReplying: draft != nil || workingDirectory == nil,
+                                      onReply: { openReply(to: item) })
+                        if let draft {
+                            replyEditor(draft).padding(.leading, 22)
                         }
                     }
                 }

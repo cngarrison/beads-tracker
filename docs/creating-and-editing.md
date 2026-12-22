@@ -73,6 +73,8 @@ If you quit while the create form (or your description in Describe mode) has uns
 & Quit** keeps what you typed, **Discard & Quit** throws it away, and **Cancel** keeps the app
 open. Next time you open the form, a banner offers to **Resume** the draft or **Discard** it.
 
+An unsent [reply or note](reviewing.md#reply-in-notes) in the detail panel is kept without asking.
+
 ## Editing an issue
 
 Open the edit sheet with the pencil on a detail card, **Edit** in the detail panel's toolbar,

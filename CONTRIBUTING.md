@@ -187,7 +187,7 @@ There aren’t many rules, but please follow these:
 
 **Toolbar layout** — the toolbar sits inside the left column of the `HSplitView` on purpose. Moving it to full width breaks dragging the detail-panel divider.
 
-**Unsaved drafts** — `FormDraftManager` and the quit confirmation in `AppDelegate` stop unsaved issue forms being lost when the app quits. Don’t remove or bypass them.
+**Unsaved drafts** — `FormDraftManager` and the quit confirmation in `AppDelegate` stop unsaved issue forms being lost when the app quits; `ReplyDraftStore` saves unsent replies and notes as they are typed. Don’t remove or bypass them.
 
 **No third-party dependencies** — only the Swift standard library and Apple frameworks (SwiftUI, AppKit, WebKit).
 
