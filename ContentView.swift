@@ -92,6 +92,12 @@ struct ContentView: View {
             Spacer()
 
             // Right: cross-project controls
+            Button { openInTerminal() } label: {
+                Label("Terminal", systemImage: "terminal")
+            }
+            .buttonStyle(.bordered).controlSize(.small)
+            .disabled(workingDirectory.isEmpty)
+            .help(workingDirectory.isEmpty ? "Select a repository first" : "Open \(workingDirectory) in Terminal")
             projectSelector
             Button("Choose\u{2026}") { pickWorkingDirectory() }
                 .buttonStyle(.bordered).controlSize(.small)
@@ -140,6 +146,17 @@ struct ContentView: View {
             .fixedSize()
             .help(workingDirectory)
         }
+    }
+
+    /// Opens the repository in a new Terminal.app window (a folder opened with Terminal starts
+    /// a shell there).
+    private func openInTerminal() {
+        guard !workingDirectory.isEmpty,
+              let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal")
+        else { return }
+        NSWorkspace.shared.open([URL(fileURLWithPath: workingDirectory, isDirectory: true)],
+                                withApplicationAt: terminal,
+                                configuration: NSWorkspace.OpenConfiguration())
     }
 
     private func pickWorkingDirectory() {

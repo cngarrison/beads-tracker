@@ -22,6 +22,8 @@ To build it yourself instead, see [Build from source](../README.md#build-from-so
 
 ## Open a repository
 
+The **Terminal** button in the top bar opens the selected repository in Terminal.app.
+
 Click **Choose…** at the right of the top bar and pick a directory that contains a `.beads/`
 folder. The issue list loads, and the window title changes to the repository's name.
 
