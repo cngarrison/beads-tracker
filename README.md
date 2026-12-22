@@ -74,7 +74,7 @@ make clean    # removes BeadsTracker.app
 
 The `Makefile` builds for your Mac's architecture (Apple Silicon or Intel). There is no Xcode project and there are no third-party dependencies: `swiftc` compiles the source files straight into an `.app` bundle, which keeps the project small enough for a new contributor, or an AI coding agent, to read in one pass.
 
-To rebuild the icon from `BeadsTracker.svg`, install `librsvg` (`brew install librsvg`) and run `make icon`, then `make`.
+To rebuild the icon from `BeadsTracker.svg` and `BeadsTracker-small.svg` (the 16 and 32 px sizes), install `librsvg` (`brew install librsvg`) and run `make icon`, then `make`.
 
 ## Contributing
 

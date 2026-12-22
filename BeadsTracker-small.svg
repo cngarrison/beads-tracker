@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Small app icon (16 and 32 px): bolder thread, wider hole, and gaps instead of shadows.
+       Main icon: BeadsTracker.svg. Design notes: dev-docs/app-icon.md. -->
+  <defs>
+    <!-- Background gradient: navy -->
+    <linearGradient id="bg" x1="0" y1="0" x2="0.7" y2="1">
+      <stop offset="0" stop-color="#22408F"/>
+      <stop offset="1" stop-color="#0B1736"/>
+    </linearGradient>
+
+    <!-- Bead: blue to teal -->
+    <linearGradient id="bead" gradientUnits="userSpaceOnUse" x1="150" y1="130" x2="380" y2="400">
+      <stop offset="0" stop-color="#74B2FF"/>
+      <stop offset="1" stop-color="#2CC495"/>
+    </linearGradient>
+
+    <!-- Icon shadow below the rounded square, as on other macOS app icons -->
+    <filter id="icon-shadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="5" stdDeviation="6" flood-color="#000" flood-opacity="0.3"/>
+    </filter>
+
+    <clipPath id="body"><rect width="512" height="512" rx="114"/></clipPath>
+
+    <!-- Cuts a 14-unit gap in the bead where the thread passes in front (below y 256) -->
+    <clipPath id="below"><rect x="-60" y="256" width="632" height="316"/></clipPath>
+    <mask id="bead-gap" maskUnits="userSpaceOnUse" x="-60" y="-60" width="632" height="632">
+      <rect x="-60" y="-60" width="632" height="632" fill="#fff"/>
+      <g clip-path="url(#below)">
+        <path d="M-30 348 H164 A92 92 0 0 0 256 256 A92 92 0 0 1 348 164 H542"
+              fill="none" stroke="#000" stroke-width="88"/>
+      </g>
+    </mask>
+
+    <!-- Hides the thread, plus the same gap, where it passes behind the bead (above y 256) -->
+    <clipPath id="above"><rect x="-60" y="-60" width="632" height="316"/></clipPath>
+    <mask id="thread-gap" maskUnits="userSpaceOnUse" x="-60" y="-60" width="632" height="632">
+      <rect x="-60" y="-60" width="632" height="632" fill="#fff"/>
+      <g clip-path="url(#above)">
+        <circle cx="256" cy="256" r="128" fill="none" stroke="#000" stroke-width="104"/>
+      </g>
+    </mask>
+  </defs>
+
+  <!-- macOS icon grid: the artwork is drawn on a 512 square and scaled to the standard
+       412 x 412 body (824 of 1024), centred, leaving room for the shadow. -->
+  <g transform="translate(50 50) scale(0.8046875)">
+
+  <!-- ── Background ── -->
+  <rect width="512" height="512" rx="114" fill="url(#bg)" filter="url(#icon-shadow)"/>
+
+  <g clip-path="url(#body)" fill="none">
+    <!-- ── Bead ── -->
+    <g mask="url(#bead-gap)">
+      <circle cx="256" cy="256" r="128" stroke="url(#bead)" stroke-width="76"/>
+    </g>
+
+    <!-- ── Thread ── -->
+    <g mask="url(#thread-gap)">
+      <path d="M-30 348 H164 A92 92 0 0 0 256 256 A92 92 0 0 1 348 164 H542"
+            stroke="#FFFFFF" stroke-width="60"/>
+    </g>
+
+    <!-- ── Dark rim, so the white thread doesn't look like a notch on light backgrounds ── -->
+    <rect x="2" y="2" width="508" height="508" rx="112"
+          stroke="#0B1736" stroke-opacity="0.28" stroke-width="4"/>
+  </g>
+
+  </g>
+</svg>

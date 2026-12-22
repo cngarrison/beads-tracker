@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="20 20 472 472">
+  <!-- One-colour logo for light backgrounds, 32 px and up. Design notes: dev-docs/app-icon.md. -->
+  <defs>
+    <!-- Cuts a 14-unit gap in the bead where the thread passes in front (below y 256) -->
+    <clipPath id="below"><rect x="-60" y="256" width="632" height="316"/></clipPath>
+    <mask id="bead-gap" maskUnits="userSpaceOnUse" x="-60" y="-60" width="632" height="632">
+      <rect x="-60" y="-60" width="632" height="632" fill="#fff"/>
+      <g clip-path="url(#below)">
+        <path d="M-30 344 H168 A88 88 0 0 0 256 256 A88 88 0 0 1 344 168 H542"
+              fill="none" stroke="#000" stroke-width="80"/>
+      </g>
+    </mask>
+
+    <!-- Hides the thread, plus the same gap, where it passes behind the bead (above y 256) -->
+    <clipPath id="above"><rect x="-60" y="-60" width="632" height="316"/></clipPath>
+    <mask id="thread-gap" maskUnits="userSpaceOnUse" x="-60" y="-60" width="632" height="632">
+      <rect x="-60" y="-60" width="632" height="632" fill="#fff"/>
+      <g clip-path="url(#above)">
+        <circle cx="256" cy="256" r="124" fill="none" stroke="#000" stroke-width="112"/>
+      </g>
+    </mask>
+  </defs>
+
+  <g fill="none">
+    <!-- ── Bead ── -->
+    <g mask="url(#bead-gap)">
+      <circle cx="256" cy="256" r="124" stroke="#14234F" stroke-width="84"/>
+    </g>
+
+    <!-- ── Thread ── -->
+    <g mask="url(#thread-gap)">
+      <path d="M-30 344 H168 A88 88 0 0 0 256 256 A88 88 0 0 1 344 168 H542"
+            stroke="#14234F" stroke-width="52"/>
+    </g>
+  </g>
+</svg>

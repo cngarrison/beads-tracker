@@ -1,32 +1,22 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Main app icon: a thread steps up through a bead. Design notes: dev-docs/app-icon.md.
+       The 16 and 32 px images come from BeadsTracker-small.svg; keep the two in step. -->
   <defs>
-    <!-- Background gradient: deep navy -->
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1" gradientUnits="objectBoundingBox">
-      <stop offset="0%" stop-color="#1A2F6B"/>
-      <stop offset="100%" stop-color="#0D1B3E"/>
+    <!-- Background gradient: navy -->
+    <linearGradient id="bg" x1="0" y1="0" x2="0.7" y2="1">
+      <stop offset="0" stop-color="#22408F"/>
+      <stop offset="1" stop-color="#0B1736"/>
     </linearGradient>
 
-    <!-- Left bead: blue -->
-    <linearGradient id="b-blue" x1="0" y1="0" x2="0.6" y2="1" gradientUnits="objectBoundingBox">
-      <stop offset="0%" stop-color="#5B9EF0"/>
-      <stop offset="100%" stop-color="#2F72D1"/>
+    <!-- Bead: blue to teal -->
+    <linearGradient id="bead" gradientUnits="userSpaceOnUse" x1="150" y1="130" x2="380" y2="400">
+      <stop offset="0" stop-color="#74B2FF"/>
+      <stop offset="1" stop-color="#2CC495"/>
     </linearGradient>
 
-    <!-- Centre bead: white/cloud -->
-    <linearGradient id="b-white" x1="0" y1="0" x2="0.6" y2="1" gradientUnits="objectBoundingBox">
-      <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="100%" stop-color="#D4E4F8"/>
-    </linearGradient>
-
-    <!-- Right bead: teal -->
-    <linearGradient id="b-teal" x1="0" y1="0" x2="0.6" y2="1" gradientUnits="objectBoundingBox">
-      <stop offset="0%" stop-color="#56D4AE"/>
-      <stop offset="100%" stop-color="#28A882"/>
-    </linearGradient>
-
-    <!-- Soft drop shadow -->
-    <filter id="shadow" x="-25%" y="-25%" width="150%" height="150%">
-      <feDropShadow dx="0" dy="4" stdDeviation="8" flood-color="#000" flood-opacity="0.35"/>
+    <!-- Soft shadow where bead and thread overlap -->
+    <filter id="shadow" filterUnits="userSpaceOnUse" x="-60" y="-60" width="632" height="632">
+      <feDropShadow dx="0" dy="6" stdDeviation="9" flood-color="#000" flood-opacity="0.35"/>
     </filter>
 
     <!-- Icon shadow below the rounded square, as on other macOS app icons -->
@@ -34,11 +24,9 @@
       <feDropShadow dx="0" dy="5" stdDeviation="6" flood-color="#000" flood-opacity="0.3"/>
     </filter>
 
-    <!-- Inner highlight on beads -->
-    <radialGradient id="shine" cx="0.35" cy="0.28" r="0.6" gradientUnits="objectBoundingBox">
-      <stop offset="0%" stop-color="rgba(255,255,255,0.55)"/>
-      <stop offset="100%" stop-color="rgba(255,255,255,0)"/>
-    </radialGradient>
+    <clipPath id="body"><rect width="512" height="512" rx="114"/></clipPath>
+    <!-- Below y 256 the thread is in front of the bead; above it, behind -->
+    <clipPath id="front"><rect x="-60" y="256" width="632" height="316"/></clipPath>
   </defs>
 
   <!-- macOS icon grid: the artwork is drawn on a 512 square and scaled to the standard
@@ -47,36 +35,25 @@
 
   <!-- ── Background ── -->
   <rect width="512" height="512" rx="114" fill="url(#bg)" filter="url(#icon-shadow)"/>
-  <!-- Subtle border highlight -->
-  <rect width="512" height="512" rx="114" fill="none"
-        stroke="rgba(255,255,255,0.07)" stroke-width="2"/>
-  <!-- Ambient inner glow -->
-  <ellipse cx="256" cy="230" rx="200" ry="160"
-           fill="rgba(80,130,230,0.12)"/>
 
-  <!-- ── String / thread ── -->
-  <path d="M 88 272 Q 256 205 424 272"
-        fill="none"
-        stroke="rgba(255,255,255,0.22)"
-        stroke-width="6"
-        stroke-linecap="round"/>
+  <g clip-path="url(#body)" fill="none">
+    <!-- ── Thread, behind the bead ── -->
+    <path d="M-30 344 H168 A88 88 0 0 0 256 256 A88 88 0 0 1 344 168 H542"
+          stroke="#F4F8FF" stroke-width="52"/>
 
-  <!-- ── Left bead (blue) ── -->
-  <circle cx="118" cy="270" r="58" fill="url(#b-blue)" filter="url(#shadow)"/>
-  <circle cx="118" cy="270" r="58" fill="url(#shine)"/>
+    <!-- ── Bead ── -->
+    <circle cx="256" cy="256" r="124" stroke="url(#bead)" stroke-width="84" filter="url(#shadow)"/>
 
-  <!-- ── Centre bead (white, largest, higher) ── -->
-  <circle cx="256" cy="222" r="76" fill="url(#b-white)" filter="url(#shadow)"/>
-  <circle cx="256" cy="222" r="76" fill="url(#shine)"/>
-  <!-- Plus icon on centre bead -->
-  <line x1="256" y1="196" x2="256" y2="248"
-        stroke="#2A6EC8" stroke-width="15" stroke-linecap="round"/>
-  <line x1="230" y1="222" x2="282" y2="222"
-        stroke="#2A6EC8" stroke-width="15" stroke-linecap="round"/>
+    <!-- ── Thread, in front of the bead ── -->
+    <g clip-path="url(#front)">
+      <path d="M-30 344 H168 A88 88 0 0 0 256 256 A88 88 0 0 1 344 168 H542"
+            stroke="#F4F8FF" stroke-width="52" filter="url(#shadow)"/>
+    </g>
 
-  <!-- ── Right bead (teal) ── -->
-  <circle cx="394" cy="270" r="58" fill="url(#b-teal)" filter="url(#shadow)"/>
-  <circle cx="394" cy="270" r="58" fill="url(#shine)"/>
+    <!-- ── Dark rim, so the white thread doesn't look like a notch on light backgrounds ── -->
+    <rect x="2" y="2" width="508" height="508" rx="112"
+          stroke="#0B1736" stroke-opacity="0.28" stroke-width="4"/>
+  </g>
 
   </g>
 </svg>

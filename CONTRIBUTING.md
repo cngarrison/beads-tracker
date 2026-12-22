@@ -82,7 +82,7 @@ make run
 # Universal binary (arm64 + x86_64), as built by the release workflow
 make universal
 
-# Rebuild the app icon from the SVG (requires: brew install librsvg)
+# Rebuild the app icon from the SVGs (requires: brew install librsvg)
 make icon && make
 
 # Remove build output
@@ -125,7 +125,8 @@ BTLog.swift                ── File-based diagnostic logger
 Info.plist                 ── App bundle metadata, including the version (set by the release script)
 BeadsTracker.entitlements  ── Entitlements used when signing releases
 Makefile                   ── Build system + icon pipeline
-BeadsTracker.svg           ── App icon source (edit to change the icon)
+BeadsTracker.svg           ── App icon source, 64 px and up (edit to change the icon)
+BeadsTracker-small.svg     ── App icon source for 16 and 32 px; keep it in step with the main one
 .githooks/                 ── post-merge / pre-push hooks that sync the issue database;
                               post-checkout sets up `bd` in new worktrees
 .github/workflows/         ── release.yml: build, sign, notarize and publish on version tags
@@ -133,10 +134,11 @@ scripts/release-version.sh ── Bump version, tag and push a release
 scripts/release-notes.sh   ── Release notes from the commits since the previous tag
 README.md                  ── Overview, screenshots, install, links into docs/
 docs/                      ── User guide: how to use the app (README.md is its index)
-docs/images/               ── Screenshots used in README.md and docs/
+docs/images/               ── Screenshots used in README.md and docs/, and the flat and one-colour logos
 dev-docs/                  ── Developer notes: claude-brief.md (how the Claude brief works),
                               how-it-was-built.md (project history),
-                              agent-workflow.md (working issues with Claude agents)
+                              agent-workflow.md (working issues with Claude agents),
+                              app-icon.md (app icon and logo design)
 .claude/agents/            ── Claude Code agents that triage, implement and review issues
 ROADMAP.md                 ── Feature ideas and backlog
 BEADS.md                   ── Quick reference for agents using `bd` in this repo

@@ -5,7 +5,7 @@
 #   make             — build native-arch BeadsTracker.app (fast, for local dev)
 #   make universal   — build universal binary (arm64 + x86_64) via lipo
 #   make run         — build and open the app
-#   make icon        — convert BeadsTracker.svg → BeadsTracker.icns (requires: brew install librsvg)
+#   make icon        — convert BeadsTracker*.svg → BeadsTracker.icns and .png (requires: brew install librsvg)
 #   make clean       — remove the built app and icon scratch files
 #   make setup       — one-time repo setup (git hooks, bd bootstrap)
 
@@ -28,7 +28,7 @@ all: $(BUNDLE)
 	@echo ""
 	@echo "✅  Built $(BUNDLE)  —  run with: make run"
 
-$(BUNDLE): $(wildcard *.swift) Info.plist
+$(BUNDLE): $(wildcard *.swift) Info.plist $(wildcard $(ICNS))
 	@echo "→ Compiling $(APP_NAME) for $(TARGET)…"
 	@mkdir -p $(BUNDLE)/Contents/MacOS
 	@mkdir -p $(RES_DIR)
@@ -47,21 +47,22 @@ $(BUNDLE): $(wildcard *.swift) Info.plist
 	fi
 
 # ───────────────────────────────────────────────────────────────────────────
-# Icon pipeline: SVG → PNG → .iconset → .icns
+# Icon pipeline: SVG → PNG → .iconset → .icns (and BeadsTracker.png)
+# The 16 and 32 px images come from BeadsTracker-small.svg, a bolder drawing
 # Requires: brew install librsvg
 # ───────────────────────────────────────────────────────────────────────────
 icon: $(ICNS)
 	@echo "✅  $(ICNS) ready — rebuild the app bundle with: make"
 
-$(ICNS): BeadsTracker.svg
+$(ICNS): BeadsTracker.svg BeadsTracker-small.svg
 	@echo "→ Converting SVG → PNG → .icns…"
 	@command -v rsvg-convert >/dev/null 2>&1 || \
 		{ echo "❌ rsvg-convert not found. Install with: brew install librsvg"; exit 1; }
 	@mkdir -p $(ICONSET)
 	@rsvg-convert -w 1024 -h 1024 BeadsTracker.svg -o _icon_1024.png
-	@sips -z 16   16   _icon_1024.png --out $(ICONSET)/icon_16x16.png    > /dev/null
-	@sips -z 32   32   _icon_1024.png --out $(ICONSET)/icon_16x16@2x.png > /dev/null
-	@sips -z 32   32   _icon_1024.png --out $(ICONSET)/icon_32x32.png    > /dev/null
+	@rsvg-convert -w 16 -h 16 BeadsTracker-small.svg -o $(ICONSET)/icon_16x16.png
+	@rsvg-convert -w 32 -h 32 BeadsTracker-small.svg -o $(ICONSET)/icon_16x16@2x.png
+	@rsvg-convert -w 32 -h 32 BeadsTracker-small.svg -o $(ICONSET)/icon_32x32.png
 	@sips -z 64   64   _icon_1024.png --out $(ICONSET)/icon_32x32@2x.png > /dev/null
 	@sips -z 128  128  _icon_1024.png --out $(ICONSET)/icon_128x128.png  > /dev/null
 	@sips -z 256  256  _icon_1024.png --out $(ICONSET)/icon_128x128@2x.png > /dev/null
@@ -70,7 +71,8 @@ $(ICNS): BeadsTracker.svg
 	@sips -z 512  512  _icon_1024.png --out $(ICONSET)/icon_512x512.png  > /dev/null
 	@cp _icon_1024.png $(ICONSET)/icon_512x512@2x.png
 	@iconutil -c icns $(ICONSET) -o $(ICNS)
-	@rm -rf $(ICONSET) _icon_1024.png
+	@mv _icon_1024.png $(APP_NAME).png
+	@rm -rf $(ICONSET)
 
 setup:
 	@echo "→ Configuring git hooks…"
