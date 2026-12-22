@@ -118,6 +118,7 @@ struct IssueListView: View {
     @SceneStorage("needsYouAlways") private var needsYouAlways = false
     @State private var needsYouIDs: Set<String> = []
     @State private var showReviewSettings = false
+    @State private var showRefreshError = false
     /// Bumped when the user changes the search, scope, sort or a filter, to scroll the list to the top.
     @State private var scrollToTopTick = 0
     @FocusState private var panelFindFocused: Bool
@@ -410,9 +411,17 @@ struct IssueListView: View {
                     ProgressView().scaleEffect(0.5).frame(width: 16, height: 16)
                         .help("Refreshing\u{2026}")
                 } else if let error = store.errorMessage {
-                    Image(systemName: "exclamationmark.triangle")
-                        .foregroundStyle(.orange)
-                        .help("Last refresh failed; showing earlier data.\n\(error)")
+                    Button {
+                        showRefreshError.toggle()
+                    } label: {
+                        Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Last refresh failed")
+                    .help("Last refresh failed; showing earlier data. Click for the message.\n\(error)")
+                    .popover(isPresented: $showRefreshError, arrowEdge: .bottom) {
+                        refreshErrorDetails(error)
+                    }
                 }
             }
 
@@ -662,6 +671,19 @@ struct IssueListView: View {
                 detailCards
             }
         }
+    }
+
+    /// The failed refresh's message, which a tooltip wouldn't let you copy.
+    private func refreshErrorDetails(_ error: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Last refresh failed; showing earlier data.").font(.headline)
+            Text(error)
+                .font(.callout)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding()
+        .frame(width: 360, alignment: .leading)
     }
 
     /// The selected issues' cards. Separate from detailPanel to keep the type-checker fast.

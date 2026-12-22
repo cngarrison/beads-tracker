@@ -41,6 +41,11 @@ The app keeps trying by itself, at first after a second or two and then up to a 
 goes back to **Live** once `bd` works again, for example when its server is back. Click
 **Refresh** to re-read the list in the meantime. The `[events]` lines in the log file (below) show what went wrong.
 
+## An orange triangle beside Refresh
+
+The last re-read of the list failed, so the list shows earlier data. Click the triangle to read
+the error message or copy it.
+
 ## A change made elsewhere doesn't show
 
 Some changes don't go through the events journal, such as `bd dolt pull`. The background
