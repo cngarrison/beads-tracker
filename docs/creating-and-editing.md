@@ -115,6 +115,7 @@ to what, and a line on why:
 | Parent, set or removed | `bd update --parent` |
 | Link: blocked by, blocks, related, discovered from | `bd link` |
 | Remove a link | `bd dep remove` |
+| Reply to a question the issue's brief is waiting on | `bd update --append-notes` |
 | Your request, signed and dated | `bd update --append-notes` |
 
 Untick anything you don't want, then click **Apply** (`⌘↵`). Each change runs as its own
@@ -124,6 +125,10 @@ shows `bd`'s error, and the rest still run. **Edit Request** goes back to your t
 - **Your request is kept.** A change near the end of the list appends it to Notes as a signed, dated line
   (`CNG 2026-11-02: bump to P1, …`), like a [reply](reviewing.md#reply-in-notes). Untick it if
   you don't want it.
+- **Answers.** If the issue already has a [Claude brief](reviewing.md#the-claude-brief) with
+  open questions and your request answers any of them, each answer is listed as **Reply to** the
+  question. It is added to Notes just as answering in the brief does, so the brief counts the
+  question as answered. Your whole request is still added too.
 - **Text fields.** "Add a criterion: all leaked keys are rotated" adds a line to the end of
   the acceptance criteria, in the same style as the lines already there. Claude replaces a
   whole field only when you ask it to rewrite or replace it. It never does that to a field
@@ -137,7 +142,7 @@ shows `bd`'s error, and the rest still run. **Edit Request** goes back to your t
   since it is already in the Notes line with your request.
 
 This sends your request, the issue's fields and links, its description, design and acceptance
-criteria, the end of its notes, and the same
+criteria, the end of its notes, any open questions from its brief, and the same
 issue list as [describing a new issue](#describing-an-issue-in-your-own-words) to the Anthropic
 API, using the review settings. Each request is saved in `~/Library/Logs/BeadsTracker/briefs/`
 (files ending `-update.json`). The text you type is not kept as a draft if you quit.

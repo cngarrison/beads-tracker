@@ -67,6 +67,10 @@ With Claude chosen in the settings, the Needs you box becomes a **Brief**:
 - Items Claude considers already answered are listed under **Answered**, with the line it took
   as your answer, so you can see why something isn't waiting on you.
 
+You can also answer in plain words with
+[Describe changes](creating-and-editing.md#describing-changes-in-your-own-words): it adds a reply
+for each of the brief's open questions that your request answers.
+
 A brief is made once per issue. If the issue changes some other way, the brief says it is out
 of date; click ↺ or **Refresh** to make a new one.
 

@@ -8,13 +8,17 @@ import SwiftUI
 /// One proposed change to an issue, already checked against the issue and the ids sent.
 struct UpdateAction: Identifiable {
     enum Kind: String, CaseIterable {
-        // Claude may propose these; `note` is always the request itself, added by the app.
+        // Claude may propose these, except the app's own: `note` is always the request itself,
+        // and `answer` is a reply to one of the brief's open questions.
         case title, priority, type, status, assignee
         case description, design, acceptance
         case addToDescription = "append_description", addToDesign = "append_design"
         case addToAcceptance = "append_acceptance"
         case addLabel = "add_label", removeLabel = "remove_label"
-        case due, deferUntil = "defer", parent, link, unlink, note, close
+        case due, deferUntil = "defer", parent, link, unlink, answer, note, close
+
+        /// Kinds Claude may give as a change.
+        static let proposable = allCases.filter { $0 != .note && $0 != .answer }
 
         /// For the text fields: what the field is called, its `bd update` flag, and whether the
         /// change adds to the end of it (rather than replacing it).
@@ -34,7 +38,7 @@ struct UpdateAction: Identifiable {
     let id = UUID()
     let kind: Kind
     /// The new value: a priority digit, status, date (YYYY-MM-DD, or "" to clear), issue id, label,
-    /// text for a text field (the whole field, or the part to add), note text, or the close reason.
+    /// text for a text field (the whole field, or the part to add), a line for Notes, or the close reason.
     let value: String
     /// For `link`: blocked-by, blocks, related or discovered-from.
     var linkType: String = ""
@@ -56,11 +60,11 @@ enum FreeformUpdate {
     static let statuses = ["open", "in_progress", "blocked", "deferred"]
     static let linkTypes = FreeformCreate.linkTypes
 
-    /// Order changes run in: fields, then links, then the note, and closing last.
+    /// Order changes run in: fields, then links, then answers and the note, and closing last.
     private static let runOrder: [UpdateAction.Kind] = [
         .title, .description, .addToDescription, .design, .addToDesign, .acceptance, .addToAcceptance,
         .type, .priority, .status, .assignee, .addLabel, .removeLabel, .due, .deferUntil,
-        .parent, .link, .unlink, .note, .close,
+        .parent, .link, .unlink, .answer, .note, .close,
     ]
 
     /// Longest text field sent to Claude in full. A longer one is cut short, so it can only be
@@ -137,6 +141,28 @@ enum FreeformUpdate {
         return lines.joined(separator: "\n")
     }
 
+    /// The questions sent with a request, numbered so that an answer can name its question.
+    private static func questionLines(_ questions: [ReviewItem]) -> String {
+        questions.enumerated().map { i, q in
+            let options = q.options.map(\.label)
+            return "q\(i + 1): \(q.displayText)" + (options.isEmpty ? "" : " [options: \(options.joined(separator: " / "))]")
+        }.joined(separator: "\n")
+    }
+
+    /// Added to the prompt when the issue's brief has open questions.
+    private static func answersPrompt(_ who: String) -> String {
+        """
+
+
+        <questions> lists what the issue is waiting for \(who) to answer. For each one the \
+        request clearly answers, add an entry to answers: question is its id ("q1"), and answer \
+        is what \(who) said, in \(who)'s own words, with just enough of the request to make sense \
+        on its own. When \(who) picks an option, name it. Do not guess an answer; leave answers \
+        empty if the request answers none. An answer is not a change, so do not list it in \
+        unclear, but still propose any change the request asks for.
+        """
+    }
+
     private static func systemPrompt(initials who: String, today: String) -> String {
         """
         \(who), the owner of a bd (beads) issue tracker, describes changes to one issue in plain \
@@ -177,11 +203,11 @@ enum FreeformUpdate {
         """
     }
 
-    private static var schema: [String: Any] {
+    private static func schema(answers: Bool) -> [String: Any] {
         let actionSchema: [String: Any] = [
             "type": "object",
             "properties": [
-                "kind":      ["type": "string", "enum": UpdateAction.Kind.allCases.filter { $0 != .note }.map(\.rawValue)],
+                "kind":      ["type": "string", "enum": UpdateAction.Kind.proposable.map(\.rawValue)],
                 "value":     ["type": "string"],
                 "link_type": ["type": "string", "enum": [""] + linkTypes],
                 "reason":    ["type": "string"],
@@ -189,21 +215,32 @@ enum FreeformUpdate {
             "required": ["kind", "value", "link_type", "reason"],
             "additionalProperties": false,
         ]
+        var properties: [String: Any] = [
+            "actions": ["type": "array", "items": actionSchema],
+            "unclear": ["type": "array", "items": ["type": "string"]],
+        ]
+        if answers {
+            properties["answers"] = ["type": "array", "items": [
+                "type": "object",
+                "properties": ["question": ["type": "string"], "answer": ["type": "string"]],
+                "required": ["question", "answer"],
+                "additionalProperties": false,
+            ] as [String: Any]] as [String: Any]
+        }
         return [
             "type": "object",
-            "properties": [
-                "actions": ["type": "array", "items": actionSchema],
-                "unclear": ["type": "array", "items": ["type": "string"]],
-            ],
-            "required": ["actions", "unclear"],
+            "properties": properties,
+            "required": properties.keys.sorted(),
             "additionalProperties": false,
         ]
     }
 
     /// Asks Claude for the changes, then checks each one against the issue: ids must be in
     /// `candidates`, values must be valid, and changes that would leave things as they are are
-    /// skipped. The request itself is always added as a note.
-    static func propose(text: String, detail d: BeadsIssueDetail, candidates: [BeadsIssue], initials: String,
+    /// skipped. The request itself is always added as a note. `questions` are the ones the
+    /// issue's brief is waiting on; those the request answers become replies.
+    static func propose(text: String, detail d: BeadsIssueDetail, candidates: [BeadsIssue],
+                        questions: [ReviewItem] = [], initials: String,
                         model: String, effort: String, maxTokens: Int, apiKey: String) async throws -> UpdateProposal {
         let others = candidates.filter { $0.id != d.id }
         var titles = Dictionary(others.map { ($0.id, $0.title) }, uniquingKeysWith: { a, _ in a })
@@ -211,14 +248,19 @@ enum FreeformUpdate {
         let today = todayLine()
         let list = others.map(FreeformCreate.candidateLine).joined(separator: "\n")
         let user = "<issue>\n\(currentState(d, titles: titles))\n</issue>\n\n<issues>\n\(list)\n</issues>\n\n"
+            + (questions.isEmpty ? "" : "<questions>\n\(questionLines(questions))\n</questions>\n\n")
             + "<request>\n\(text)\n</request>"
+        let system = systemPrompt(initials: initials, today: today) + (questions.isEmpty ? "" : answersPrompt(initials))
         let (parsed, timing) = try await AnthropicReview.structured(
             recordID: d.id + "-update", task: "propose changes", retry: "try again", logCategory: "freeform",
-            answerKey: "proposal", system: systemPrompt(initials: initials, today: today), user: user,
-            schema: schema, model: model, effort: effort, maxTokens: maxTokens, apiKey: apiKey)
+            answerKey: "proposal", system: system, user: user,
+            schema: schema(answers: !questions.isEmpty), model: model, effort: effort, maxTokens: maxTokens, apiKey: apiKey)
         BTLog.log("\(d.id) update proposal \(timing.logLine) candidates=\(others.count)", category: "freeform")
 
-        let (checked, skipped) = check(parsed["actions"] as? [[String: Any]] ?? [], detail: d, titles: titles)
+        var (checked, skipped) = check(parsed["actions"] as? [[String: Any]] ?? [], detail: d, titles: titles)
+        let replies = answers(parsed["answers"] as? [[String: Any]] ?? [], to: questions, initials: initials)
+        checked += replies.actions
+        skipped += replies.skipped
         let note = formatReply(text, ref: nil, initials: initials)
         let actions = ordered(checked + [UpdateAction(kind: .note, value: note, summary: "Append to Notes: \(note)")])
         let unclear = (parsed["unclear"] as? [String] ?? [])
@@ -235,9 +277,37 @@ enum FreeformUpdate {
         return f.string(from: date)
     }
 
-    /// The changes in the order they run: fields, then links, then the note, and closing last.
+    /// The changes in the order they run: fields, then links, then answers and the note, and
+    /// closing last.
     static func ordered(_ actions: [UpdateAction]) -> [UpdateAction] {
         actions.sorted { runOrder.firstIndex(of: $0.kind)! < runOrder.firstIndex(of: $1.kind)! }
+    }
+
+    /// Claude's answers (`question`, `answer`) as replies, in the form the brief records them, so
+    /// that it counts their questions as answered. One that names no question sent is skipped.
+    static func answers(_ raws: [[String: Any]], to questions: [ReviewItem], initials: String)
+        -> (actions: [UpdateAction], skipped: [String]) {
+        var actions: [UpdateAction] = []
+        var skipped: [String] = []
+        var seen = Set<Int>()
+        for raw in raws {
+            let answer = ((raw["answer"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !answer.isEmpty else { continue }
+            let id = ((raw["question"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let i = questions.indices.first(where: { "q\($0 + 1)" == id }) else {
+                skipped.append("Answer \u{201C}\(snippet(answer, 80))\u{201D}: not to a question sent to Claude")
+                continue
+            }
+            guard seen.insert(i).inserted else {
+                skipped.append("A second answer to the same question: \u{201C}\(snippet(answer, 80))\u{201D}")
+                continue
+            }
+            let q = questions[i]
+            actions.append(UpdateAction(kind: .answer,
+                                        value: formatReply(answer, ref: q.replyRef, label: q.label, initials: initials),
+                                        summary: "Reply to \(replyReference(q.replyRef, label: q.label)): \(answer)"))
+        }
+        return (actions, skipped)
     }
 
     /// Checks proposed changes (`kind`, `value`, `link_type`, `reason`) against the issue as it is
@@ -257,7 +327,7 @@ enum FreeformUpdate {
 
         var actions: [UpdateAction] = []
         for raw in raws {
-            guard let kind = UpdateAction.Kind(rawValue: str(raw["kind"])), kind != .note else { continue }
+            guard let kind = UpdateAction.Kind(rawValue: str(raw["kind"])), UpdateAction.Kind.proposable.contains(kind) else { continue }
             let v = str(raw["value"])
             let linkType = str(raw["link_type"])
             let reason = str(raw["reason"])
@@ -344,7 +414,7 @@ enum FreeformUpdate {
             case .unlink:
                 if !currentLinks.contains(where: { $0.id == v }) { skip("Not linked to \(v)") }
                 else { add("Remove the link with \(named(v))") }
-            case .note:
+            case .answer, .note:
                 break
             }
         }
@@ -353,7 +423,8 @@ enum FreeformUpdate {
     }
 
     /// Makes one change with its own `bd` command. Blocking; run off the main thread.
-    static func apply(_ a: UpdateAction, to d: BeadsIssueDetail, workingDirectory dir: String) throws {
+    /// `notesAdded`: an earlier change has added to the notes since `d` was read.
+    static func apply(_ a: UpdateAction, to d: BeadsIssueDetail, notesAdded: Bool = false, workingDirectory dir: String) throws {
         let id = d.id
         switch a.kind {
         case .title:       try BeadsRunner.update(id: id, flags: ["--title", a.value], workingDirectory: dir)
@@ -383,9 +454,9 @@ enum FreeformUpdate {
             } else {
                 try BeadsRunner.removeDependency(issueID: a.value, depID: id, workingDirectory: dir)
             }
-        case .note:
+        case .answer, .note:
             // A blank line between entries keeps replies readable in the rendered Notes.
-            let text = (d.notes ?? "").isEmpty ? a.value : "\n" + a.value
+            let text = (d.notes ?? "").isEmpty && !notesAdded ? a.value : "\n" + a.value
             try BeadsRunner.appendNotes(id: id, text: text, workingDirectory: dir)
         case .close:       try BeadsRunner.close(id: id, reason: a.value, workingDirectory: dir)
         }
@@ -479,13 +550,16 @@ struct FreeformUpdatePanel: View {
         let issues = WorkspaceStoreRegistry.shared.existing(workingDirectory)?.issues ?? []
         let candidates = FreeformCreate.candidates(from: issues, text: request)
         let d = detail, who = initials
+        // Only a brief that has already been made: one isn't made just for this.
+        let questions = (NeedsYouAI.shared.brief(for: d)?.items ?? []).filter { !isAnswered($0, notes: d.notes) }
         let model = AnthropicReview.model, effort = AnthropicReview.effort, maxTokens = AnthropicReview.maxTokens
         error = nil
         started = Date()
         proposeTask = Task { @MainActor in
             defer { proposeTask = nil }
             do {
-                let p = try await FreeformUpdate.propose(text: request, detail: d, candidates: candidates, initials: who,
+                let p = try await FreeformUpdate.propose(text: request, detail: d, candidates: candidates,
+                                                         questions: questions, initials: who,
                                                          model: model, effort: effort, maxTokens: maxTokens, apiKey: apiKey)
                 guard !Task.isCancelled else { return }
                 proposal = p
@@ -557,7 +631,7 @@ struct FreeformUpdatePanel: View {
                     .disabled(isApplying || applied)
             }
             VStack(alignment: .leading, spacing: 1) {
-                let isLong: Bool = a.kind == .note || a.kind.textField != nil
+                let isLong: Bool = a.kind == .note || a.kind == .answer || a.kind.textField != nil
                 Text(a.summary).font(.callout)
                     .lineLimit(isLong ? 4 : nil)
                     .fixedSize(horizontal: false, vertical: true)
@@ -579,10 +653,13 @@ struct FreeformUpdatePanel: View {
         isApplying = true
         error = nil
         Task { @MainActor in
+            var notesAdded = false
             for a in chosen {
                 do {
-                    try await Task.detached { try FreeformUpdate.apply(a, to: d, workingDirectory: dir) }.value
+                    let after = notesAdded
+                    try await Task.detached { try FreeformUpdate.apply(a, to: d, notesAdded: after, workingDirectory: dir) }.value
                     succeeded.insert(a.id)
+                    if a.kind == .answer { notesAdded = true }
                 } catch {
                     failures[a.id] = error.localizedDescription
                 }
