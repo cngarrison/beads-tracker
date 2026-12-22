@@ -21,6 +21,7 @@ struct TestRunner {
         reviewToolsTests()
         issueListViewTests()
         await freeformCreateTests()
+        await freeformUpdateTests()
         await beadsEventsWatcherTests()
         TestIsolation.end()
 

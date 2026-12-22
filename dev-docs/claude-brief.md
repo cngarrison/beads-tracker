@@ -14,7 +14,9 @@ request, and what can go wrong. The code is in `ReviewTools.swift` (`AnthropicRe
 `AnthropicReview.structured` sends the request, records it and handles the errors described
 below. The create sheet's Describe mode (`FreeformCreate.swift`) and a card's Describe changes
 (`FreeformUpdate.swift`) use it too, each with its own prompt and schema. Their records are
-saved alongside the briefs as `<time>-new-issue.json` and `<time>-<id>-update.json`.
+saved alongside the briefs as `<time>-new-issue.json` and `<time>-<id>-update.json`. Describe
+changes also sends the open questions of the issue's brief, if it has one, and turns the answers
+it finds in the request into the same Notes replies.
 
 ---
 
