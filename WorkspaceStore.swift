@@ -67,6 +67,12 @@ private struct ListRow: Decodable {
     }
 }
 
+/// One `bd list --json --include-comments` row, for its comments only.
+private struct CommentsRow: Decodable {
+    let id: String
+    let comments: [JournalEvent.Comment]?
+}
+
 // MARK: - WorkspaceStore
 
 @MainActor
@@ -87,6 +93,16 @@ final class WorkspaceStore: ObservableObject {
     @Published private(set) var errorMessage: String? = nil
     /// Number of journal events applied; lets callers tell whether their change arrived.
     private(set) var appliedEventCount = 0
+
+    /// Every issue's comment texts, by issue id then comment id, for searching them; nil until
+    /// first read. Read only while a window searches comments (`useComments`), and apart from the baseline, so
+    /// the list neither waits for them nor fails with them (an older bd lacks the flag).
+    @Published private(set) var comments: [String: [String: String]]? = nil
+    /// Last failure to read the comments, cleared by the next success.
+    @Published private(set) var commentsError: String? = nil
+    private var commentUsers = 0
+    private var isReadingComments = false
+    private var commentReadQueued = false
 
     private var records: [String: StoredIssue] = [:]
     private var outgoing: [String: [String: String]] = [:]   // issue → (depends-on → type)
@@ -199,6 +215,7 @@ final class WorkspaceStore: ObservableObject {
             lastBaselineAt = Date()
             errorMessage = nil
             hasLoaded = true
+            if commentUsers > 0 { readComments() }
             BTLog.log("baseline OK path=\(path) issues=\(rows.count) edges=\(edges.count) held=\(held.count)", category: "store")
         case .failure(let error):
             // Keep whatever we had; the held events still apply on top of it.
@@ -220,10 +237,11 @@ final class WorkspaceStore: ObservableObject {
 
     // MARK: Events
 
-    private func apply(_ event: JournalEvent) {
+    func apply(_ event: JournalEvent) {   // internal for tests; called by the watcher
         if heldEvents != nil { heldEvents?.append(event); return }
         guard event.ts >= baselineStartedAt else { return }   // already in the baseline
         appliedEventCount += 1
+        if let comment = event.comment { addComment(comment, to: event.issueID) }
 
         switch event.op {
         case "delete":
@@ -266,6 +284,66 @@ final class WorkspaceStore: ObservableObject {
     private func removeEdge(from: String, to: String) {
         outgoing[from]?[to] = nil
         incoming[to]?[from] = nil
+    }
+
+    // MARK: Comments
+
+    /// A window starts or stops searching comments. They are read when the first one starts,
+    /// then kept up to date until the last one stops.
+    func useComments(_ on: Bool) {
+        commentUsers += on ? 1 : -1
+        if on {
+            if hasLoaded { readComments() }   // otherwise the first baseline reads them
+        } else if commentUsers == 0 {
+            commentsError = nil
+        }
+    }
+
+    /// Re-reads every comment in the background, keeping the old ones meanwhile. A call while
+    /// one is already running queues exactly one more.
+    func readComments() {
+        guard !isReadingComments else { commentReadQueued = true; return }
+        isReadingComments = true
+        commentsError = nil
+        let gen = generation
+        let dir = path
+        Task {
+            let result = await Task.detached(priority: .userInitiated) {
+                let (_, listTask) = BeadsRunner.listWithProgress(workingDirectory: dir, extraArgs: ["--all", "--include-comments"])
+                return try Self.decodeComments(try await listTask.value)
+            }.result
+            isReadingComments = false
+            guard gen == generation else { return }
+            switch result {
+            case .success(let texts):
+                if texts != comments { comments = texts }
+                BTLog.log("comments OK path=\(path) issues=\(texts.count)", category: "store")
+            case .failure(let error):
+                if commentUsers > 0 { commentsError = "Couldn\u{2019}t read the comments. \(error.localizedDescription)" }
+                BTLog.log("comments FAILED path=\(path): \(error)", category: "store")
+            }
+            if commentReadQueued {
+                commentReadQueued = false
+                if commentUsers > 0 { readComments() }
+            }
+        }
+    }
+
+    /// Adds a comment from its event. A read already running may have missed it, so that one
+    /// is followed by another.
+    private func addComment(_ comment: JournalEvent.Comment, to issueID: String) {
+        guard commentUsers > 0 else { return }   // read again when next searched
+        if isReadingComments { commentReadQueued = true }
+        comments?[issueID, default: [:]][comment.id] = comment.text
+    }
+
+    /// Comment texts by issue id then comment id; issues without comments are left out.
+    nonisolated static func decodeComments(_ data: Data) throws -> [String: [String: String]] {
+        let rows = try JSONDecoder().decode([CommentsRow].self, from: data)
+        return Dictionary(rows.compactMap { row in
+            let texts = Dictionary((row.comments ?? []).map { ($0.id, $0.text) }, uniquingKeysWith: { _, last in last })
+            return texts.isEmpty ? nil : (row.id, texts)
+        }, uniquingKeysWith: { _, last in last })
     }
 
     // MARK: Own changes
@@ -406,6 +484,9 @@ final class WorkspaceStoreRegistry {
 final class WorkspaceStoreHandle: ObservableObject {
     @Published private(set) var store: WorkspaceStore? = nil
     @Published private(set) var issues: [BeadsIssue] = []
+    @Published private(set) var comments: [String: [String: String]]? = nil
+    /// Whether this window searches comments; carried over to the next store it attaches to.
+    private var usesComments = false
     private var subscriptions: [AnyCancellable] = []
     /// The attached path, readable from the nonisolated `deinit`.
     private final class AttachedPath: @unchecked Sendable { var value: String? }
@@ -422,7 +503,15 @@ final class WorkspaceStoreHandle: ObservableObject {
         subscriptions = [
             s.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() },
             s.$issues.sink { [weak self] in self?.issues = $0 },   // emits the current value now
+            s.$comments.sink { [weak self] in self?.comments = $0 },
         ]
+        if usesComments { s.useComments(true) }
+    }
+
+    func setUsesComments(_ on: Bool) {
+        guard on != usesComments else { return }
+        usesComments = on
+        store?.useComments(on)
     }
 
     /// Releases the current store (window closed). Not driven by `.onDisappear`; see
@@ -433,6 +522,8 @@ final class WorkspaceStoreHandle: ObservableObject {
         store = nil
         attachedPath.value = nil
         issues = []
+        comments = nil
+        if usesComments { s.useComments(false) }
         WorkspaceStoreRegistry.shared.release(s.path)
     }
 

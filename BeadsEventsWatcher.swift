@@ -12,11 +12,16 @@ import AppKit
 
 /// One `bd events tail` JSON-line record. Every op carries `issue`, the full snapshot of
 /// `issue_id` after the mutation (no `parent`/counts; WorkspaceStore derives those from
-/// its edge set). `dep_add`/`dep_remove` also carry `dep` naming the other end of the edge.
+/// its edge set). `dep_add`/`dep_remove` also carry `dep` naming the other end of the edge,
+/// and `comment` carries the new comment.
 struct JournalEvent: Decodable {
     struct Dep: Decodable {
         let kind: String
         let target: String
+    }
+    struct Comment: Decodable {
+        let id: String
+        let text: String
     }
     let seq: Int
     let ts: String       // RFC3339 UTC, second resolution ("2026-10-28T12:17:08Z")
@@ -24,8 +29,9 @@ struct JournalEvent: Decodable {
     let issueID: String
     let issue: StoredIssue?
     let dep: Dep?
+    let comment: Comment?
     enum CodingKeys: String, CodingKey {
-        case seq, ts, op, issue, dep
+        case seq, ts, op, issue, dep, comment
         case issueID = "issue_id"
     }
 }

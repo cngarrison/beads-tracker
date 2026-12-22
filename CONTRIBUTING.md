@@ -177,7 +177,7 @@ There aren’t many rules, but please follow these:
 
 **`BeadsRunner`** — all `bd` calls go through `BeadsRunner` (most via its `run(_:in:)` helper). The one long-running exception is the `bd events tail` process owned by `BeadsEventsWatcher`. Don’t spawn `Process` directly in views.
 
-**`WorkspaceStore`** — the issue list reads from one in-memory store per workspace path, shared by every window showing it. It is baselined from `bd list --all --json`, patched from `bd events tail`, and re-read in the background every few minutes (the journal doesn’t record `bd dolt pull`, merges or `bd sql` writes). Filters and search are applied in memory, so don’t add `bd list` calls for filtering; after a change made through `BeadsRunner`, call `store.expectOwnChange()` rather than re-reading.
+**`WorkspaceStore`** — the issue list reads from one in-memory store per workspace path, shared by every window showing it. It is baselined from `bd list --all --json`, patched from `bd events tail`, and re-read in the background every few minutes (the journal doesn’t record `bd dolt pull`, merges or `bd sql` writes). Filters and search are applied in memory, so don’t add `bd list` calls for filtering (comments are the one exception: the store reads them separately, only while a window’s search is set to Comments); after a change made through `BeadsRunner`, call `store.expectOwnChange()` rather than re-reading.
 
 **Don’t guess `bd` output** — check real output (`bd show <id> --json`, `bd list --json`, `bd <command> --help`) before relying on a JSON field or flag.
 
