@@ -1,0 +1,19 @@
+#!/bin/sh
+# In a new linked worktree, point bd at the main checkout's .beads (git-ignored file).
+# Without it bd reads the settings committed on the branch, which may name a different
+# Dolt server from the one this machine uses. Does nothing in the main checkout.
+
+common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
+gitdir=$(git rev-parse --path-format=absolute --git-dir 2>/dev/null)
+main_beads="${common%/.git}/.beads"
+
+if [ -n "$common" ] && [ "$common" != "$gitdir" ] && [ -d .beads ] && [ -d "$main_beads" ]; then
+  # git creates .beads with the umask (0755); bd warns on every command unless it is 0700.
+  chmod 700 .beads
+  if [ ! -e .beads/redirect ]; then
+    printf '%s\n' "$main_beads" > .beads/redirect ||
+      echo "[beads] Warning: could not write .beads/redirect; use bd -C ${common%/.git}" >&2
+  fi
+fi
+
+exit 0

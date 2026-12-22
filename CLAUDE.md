@@ -73,7 +73,19 @@ Work is local.
   `./scripts/release-version.sh` on `main`, which bumps the version in `Info.plist`, commits, tags
   `vX.Y.Z` and pushes; the tag triggers `.github/workflows/release.yml` to build, sign, notarize
   and publish the release. Never run the script or edit the `Info.plist` version yourself.
-- New worktrees/sessions and feature branches are based on the LOCAL `main` branch.
+- **Make changes in a worktree, never in the main checkout** (`/Users/cng/working/beads-tracker`).
+  Sessions there share one checked-out branch, so one can switch it under another or commit its
+  half-finished edits. The main checkout stays on `main`, for CNG, for merging and for running the
+  app. Before the first edit, compare `git rev-parse --git-dir` with
+  `git rev-parse --git-common-dir`: if they are the same, you are in the main checkout. Move to a
+  worktree with the `EnterWorktree` tool, or outside the sandbox with
+  `git worktree add -b claude/<bead-id>-<short-slug> .claude/worktrees/<bead-id>-<short-slug> main`.
+  Reading, triage and `bd` commands are fine in the main checkout.
+- If the main checkout is on another branch or has uncommitted changes, another session may be
+  using it: don't switch, stash or commit there. Ask CNG.
+- New worktrees/sessions and feature branches are based on the LOCAL `main` branch. A worktree made
+  by the app or by `EnterWorktree` may start from `origin/main`, which is often behind: start the
+  branch with `git switch -c <branch> main`.
 - Name feature/bug branches `claude/<bead-id>-<short-slug>` (e.g. `claude/bt-elk-quit-tail`).
 - Completed branches are archived, never deleted. Once a branch is in local `main`
   (`git merge-base --is-ancestor <branch> main` succeeds), rename it under `done/`, keeping its
@@ -100,17 +112,19 @@ Do this only when asked, one branch at a time:
    `ci:`/`docs:` prefix, so use a prefix and write the subject and body for that reader.
 4. **Verify** nothing was lost: `git diff <tip from step 2> <branch>` must be empty; re-run `make`
    if `main` had moved.
-5. **Merge** with a merge commit: `git switch main && git merge --no-ff <branch>`. If the branch
-   changes files under `.claude/`, the sandbox blocks git from writing them; run the switch and
-   merge outside it.
+5. **Merge** with a merge commit, in the main checkout with `main` checked out:
+   `git -C /Users/cng/working/beads-tracker merge --no-ff <branch>`, outside the sandbox, which
+   blocks writes there. If that checkout is on another branch, leave it alone: run
+   `git switch main && git merge --no-ff <branch>` in your worktree, then `git switch --detach` so
+   the worktree doesn't hold `main`.
 6. **Archive** the branch under `done/` and report the backup branch name and the squashed commits.
 
 ## Issue Tracking and Memory (beads)
 
 This project uses **bd (beads)**; run `bd prime` for the full command reference. The beads
-database is `bt` on the shared Dolt server (`dolt.shared-server: true`, `127.0.0.1:3308`, under
-`~/.beads/shared-server`), the same server bb-saas uses. `bd` must run outside the sandbox to
-reach it.
+database is `bt` on a Dolt server; `.beads/` in the main checkout holds the connection settings, and
+`CLAUDE.local.md` there (git-ignored) describes this machine's setup. `bd` must run outside the
+sandbox to reach the server.
 
 ```bash
 bd ready                 # Find available work
@@ -125,10 +139,18 @@ bd close <id>            # Complete work
   start by `bd prime`.
 - `bd dolt push` (syncing beads data to the remote) is CNG's job, like `git push`.
 
+## Multi-Agent Work
+
+To work several beads at once, follow `dev-docs/agent-workflow.md`: the main session coordinates;
+`.claude/agents/` defines `bead-triager`, `bead-worker` (at most 3 in parallel, one worktree each)
+and `bead-reviewer`, whose verdict blocks merging into `main` until PASS or a CNG override. The same
+doc explains running `bd` from a worktree.
+
 ## Finishing a Piece of Work
 
 1. File `bd` issues for remaining or discovered follow-up work.
-2. Run `make` (exit 0) if Swift code changed.
+2. If Swift code changed, run `make` (exit 0), and `make test` once it exists. Basic tests are enough
+   ("Testing" in `dev-docs/agent-workflow.md`).
 3. Update issue status: close finished work; add notes to in-progress issues, including anything
    not verified (e.g. not checked in the running app).
 4. Commit locally on the feature branch (do not push).

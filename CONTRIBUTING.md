@@ -89,7 +89,7 @@ make icon && make
 make clean
 ```
 
-`make setup` points git at the `.githooks` directory (hooks that sync the issue database with `bd dolt pull`/`bd dolt push`) and runs `bd bootstrap` to pull the issue database from the repo.
+`make setup` points git at the `.githooks` directory (hooks that sync the issue database with `bd dolt pull`/`bd dolt push`, and set up `bd` in new git worktrees) and runs `bd bootstrap` to pull the issue database from the repo.
 
 No Xcode project, no Swift Package Manager, no dependencies beyond the Xcode Command Line Tools and `bd` on your `PATH`.
 
@@ -126,7 +126,8 @@ Info.plist                 ── App bundle metadata, including the version (se
 BeadsTracker.entitlements  ── Entitlements used when signing releases
 Makefile                   ── Build system + icon pipeline
 BeadsTracker.svg           ── App icon source (edit to change the icon)
-.githooks/                 ── post-merge / pre-push hooks that sync the issue database
+.githooks/                 ── post-merge / pre-push hooks that sync the issue database;
+                              post-checkout sets up `bd` in new worktrees
 .github/workflows/         ── release.yml: build, sign, notarize and publish on version tags
 scripts/release-version.sh ── Bump version, tag and push a release
 scripts/release-notes.sh   ── Release notes from the commits since the previous tag
@@ -134,7 +135,9 @@ README.md                  ── Overview, screenshots, install, links into doc
 docs/                      ── User guide: how to use the app (README.md is its index)
 docs/images/               ── Screenshots used in README.md and docs/
 dev-docs/                  ── Developer notes: claude-brief.md (how the Claude brief works),
-                              how-it-was-built.md (project history)
+                              how-it-was-built.md (project history),
+                              agent-workflow.md (working issues with Claude agents)
+.claude/agents/            ── Claude Code agents that triage, implement and review issues
 ROADMAP.md                 ── Feature ideas and backlog
 BEADS.md                   ── Quick reference for agents using `bd` in this repo
 CONTRIBUTING.md            ── This file

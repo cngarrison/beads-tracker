@@ -7,6 +7,7 @@
       { "matcher": "", "hooks": [{ "type": "command", "command": "bd prime" }] }
     ]
   },
+  "worktree": { "baseRef": "head" },
   "sandbox": {
     "excludedCommands": ["bd"]
   },

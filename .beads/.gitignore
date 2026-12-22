@@ -57,6 +57,8 @@ dolt-server.activity
 backup/
 dolt-backup*.json
 
+dolt-config.log
+
 # Per-project environment file (Dolt connection config, GH#2520)
 .env
 
