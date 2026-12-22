@@ -76,7 +76,7 @@ make setup
 # Build (native architecture)
 make
 
-# Build and open the app
+# Build, sign and open the app
 make run
 
 # Run the tests
@@ -151,6 +151,7 @@ BeadsTracker-small.svg     ── App icon source for 16 and 32 px; keep it in s
 .githooks/                 ── post-merge / pre-push hooks that sync the issue database;
                               post-checkout sets up `bd` in new worktrees
 .github/workflows/         ── release.yml: build, sign, notarize and publish on version tags
+scripts/sign-local.sh      ── Signs the build that `make run` opens; keychain settings at the top
 scripts/release-version.sh ── Bump version, tag and push a release
 scripts/release-notes.sh   ── Release notes from the commits since the previous tag
 README.md                  ── Overview, screenshots, install, links into docs/
