@@ -29,11 +29,13 @@ fileprivate func parseISO8601Date(_ isoString: String) -> Date? {
 // MARK: - Search Scope
 
 /// All scopes are matched locally against WorkspaceStore data (case-insensitive substring).
+/// The store reads comments only while a window's scope is `.comments`.
 enum SearchScope: String, CaseIterable {
     case title       = "Title"
     case description = "Description"
     case notes       = "Notes"
     case all         = "All Content"   // Title, Description or Notes
+    case comments    = "Comments"
     case id          = "ID"
 }
 
@@ -136,6 +138,10 @@ struct IssueListView: View {
         searchScope == .id && !titleSearch.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
+    private var isSearchingComments: Bool {
+        searchScope == .comments && !titleSearch.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
     /// The menu filters, decoded once per filtering pass rather than once per issue.
     private struct FilterSets {
         let statuses: Set<String>
@@ -143,12 +149,13 @@ struct IssueListView: View {
         let excludedTypes: Set<String>
         let labels: Set<String>
         let ignoring: Bool
+        let comments: [String: [String: String]]   // comment texts by issue id then comment id
     }
 
-    private func currentFilterSets() -> FilterSets {
+    private func currentFilterSets(comments: [String: [String: String]]?) -> FilterSets {
         FilterSets(statuses: selectedStatuses, priorities: selectedPriorities,
                    excludedTypes: excludedTypes, labels: selectedLabels,
-                   ignoring: isIDSearchIgnoringFilters)
+                   ignoring: isIDSearchIgnoringFilters, comments: comments ?? [:])
     }
 
     private func passesLocalFilters(_ issue: BeadsIssue, _ f: FilterSets) -> Bool {
@@ -181,6 +188,7 @@ struct IssueListView: View {
         case .all:         return issue.title.localizedCaseInsensitiveContains(q)
                                || issue.description?.localizedCaseInsensitiveContains(q) == true
                                || issue.notes?.localizedCaseInsensitiveContains(q) == true
+        case .comments:    return f.comments[issue.id]?.values.contains { $0.localizedCaseInsensitiveContains(q) } ?? false
         case .id:          return true
         }
     }
@@ -296,7 +304,10 @@ struct IssueListView: View {
                     .frame(width: CGFloat(detailPanelWidth))
             }
         }
-        .task { workspace.attach(workingDirectory) }
+        .task {
+            workspace.setUsesComments(searchScope == .comments)
+            workspace.attach(workingDirectory)
+        }
         // NOTE: intentionally no `.onDisappear { workspace.detach() }` here — SwiftUI can
         // fire onDisappear on a transient view teardown/recreate during initial layout,
         // which would stop the store's watcher before it ever starts (diagnosed root cause
@@ -324,6 +335,9 @@ struct IssueListView: View {
             applyLocalFilters(flat)
             refreshPanel()   // the panel follows live changes to the selected issues
         }
+        .onReceive(workspace.$comments) { comments in
+            if isSearchingComments, let comments { applyLocalFilters(comments: comments) }
+        }
         .onChange(of: workingDirectory) { newDir in workspace.attach(newDir) }
         .onChange(of: refreshTrigger) { _ in refreshAfterOwnChange() }
         .task(id: workingDirectory) {
@@ -332,7 +346,11 @@ struct IssueListView: View {
             updateKnownTypes()
         }
         .onChange(of: selectedStatuses)   { _ in applyLocalFilters(); scrollToTopTick += 1 }
-        .onChange(of: searchScope)        { _ in applyLocalFilters(); scrollToTopTick += 1 }
+        .onChange(of: searchScope)        { scope in
+            workspace.setUsesComments(scope == .comments)
+            applyLocalFilters()
+            scrollToTopTick += 1
+        }
         .onChange(of: selectedPriorities) { _ in applyLocalFilters(); scrollToTopTick += 1 }
         .onChange(of: excludedTypes)      { _ in applyLocalFilters(); scrollToTopTick += 1 }
         .onChange(of: selectedLabels)     { _ in applyLocalFilters(); scrollToTopTick += 1 }
@@ -410,7 +428,7 @@ struct IssueListView: View {
                 if store.isLoading {
                     ProgressView().scaleEffect(0.5).frame(width: 16, height: 16)
                         .help("Refreshing\u{2026}")
-                } else if let error = store.errorMessage {
+                } else if let error = store.errorMessage ?? store.commentsError {
                     Button {
                         showRefreshError.toggle()
                     } label: {
@@ -483,6 +501,8 @@ struct IssueListView: View {
                     .foregroundStyle(.secondary).font(.subheadline)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if isSearchingComments, workspace.comments == nil {
+            commentsPending
         } else if issues.isEmpty {
             emptyState(icon: "tray",
                        title: "No Issues",
@@ -509,6 +529,21 @@ struct IssueListView: View {
                 }
             }
         }
+    }
+
+    /// Shown in place of the list while the first read of the comments runs, or if it failed.
+    @ViewBuilder
+    private var commentsPending: some View {
+        VStack(spacing: 12) {
+            if let error = store?.commentsError {
+                Text(error).multilineTextAlignment(.center).foregroundStyle(.secondary).textSelection(.enabled)
+                Button("Retry") { store?.readComments() }.buttonStyle(.bordered)
+            } else {
+                ProgressView()
+                Text("Loading comments\u{2026}").foregroundStyle(.secondary).font(.subheadline)
+            }
+        }
+        .padding().frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     // MARK: - Detail Panel
@@ -1171,15 +1206,16 @@ struct IssueListView: View {
         store?.expectOwnChange()
     }
 
-    /// Builds the displayed tree from the store's flat list (or `flat`, when called with a
-    /// value that's about to be published) and prunes persisted selection/expansion to the
+    /// Builds the displayed tree from the store's flat list and comments (or `flat` and
+    /// `comments`, when called with a value that's about to be published) and prunes persisted selection/expansion to the
     /// IDs still shown. Cheap (in-memory), so it runs on every filter edit and store update.
-    private func applyLocalFilters(_ flat: [BeadsIssue]? = nil) {
+    private func applyLocalFilters(_ flat: [BeadsIssue]? = nil, comments: [String: [String: String]]? = nil) {
         let source = flat ?? workspace.issues
         let labels = Array(Set(source.flatMap { $0.labels ?? [] })).sorted()
         if labels != knownLabels { knownLabels = labels }
         updateKnownTypes(source)
-        let filters = currentFilterSets()
+        let comments = comments ?? workspace.comments
+        let filters = currentFilterSets(comments: comments)
         var tree = BeadsRunner.buildTree(sortedForDisplay(source.filter { passesLocalFilters($0, filters) }))
 
         // Client-side filtering for `.id` scope matches on the tree so that matching
@@ -1194,7 +1230,8 @@ struct IssueListView: View {
 
         // Until the store has loaded, the list is empty for lack of data, not because the
         // saved IDs are gone; pruning now would wipe the persisted expansion state.
-        guard store?.hasLoaded == true else { return }
+        // Likewise while a comment search waits for the comments.
+        guard store?.hasLoaded == true, !(isSearchingComments && comments == nil) else { return }
 
         // Clean up persisted state (remove IDs that no longer exist).
         // Restore selection from SceneStorage (after issues are loaded)

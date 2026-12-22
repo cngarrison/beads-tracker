@@ -34,6 +34,9 @@ Click the search field or press `⌘F`. The menu beside it picks what to search:
 
 - **Title**, **Description** or **Notes**, or **All Content** for all three. Matching is
   case-insensitive, and the filters still apply.
+- **Comments**: the text of the issues' comments; the filters still apply. Comments are loaded
+  when you choose this, so the first results can take a moment, and are kept up to date while it
+  stays chosen. **All Content** doesn't include them.
 - **ID**: type one or more IDs separated by spaces or commas. Matching issues are shown
   whatever their status, priority or type; the filter menus dim while they are ignored.
 

@@ -17,7 +17,7 @@ struct TestRunner {
         }
         modelsTests()
         beadsRunnerTests()
-        workspaceStoreTests()
+        await workspaceStoreTests()
         reviewToolsTests()
         issueListViewTests()
         await freeformCreateTests()
