@@ -53,6 +53,12 @@ private struct FetchedComments {
 
 // MARK: - Issue List View
 
+/// "281 issues · 234 top-level", or just "281 issues" when nothing is nested.
+func issueCountText(total: Int, topLevel: Int) -> String {
+    let all = "\(total) issue\(total == 1 ? "" : "s")"
+    return total == topLevel ? all : "\(all) \u{00B7} \(topLevel) top-level"
+}
+
 struct IssueListView: View {
     let workingDirectory: String
     var refreshTrigger: Int = 0
@@ -60,6 +66,8 @@ struct IssueListView: View {
 
     /// Displayed tree: the workspace store's issues after local filters and nesting.
     @State private var issues:       [BeadsIssue] = []
+    /// Every issue in the displayed tree, children included (what expanding all rows would show).
+    @State private var totalIssueCount = 0
     /// Action failures (claim/close/status); load failures come from the store.
     @State private var errorMessage: String? = nil
     @State private var copiedID:     String? = nil
@@ -360,8 +368,10 @@ struct IssueListView: View {
     private var listToolbar: some View {
         HStack {
             if !issues.isEmpty {
-                Text("\(issues.count) issue\(issues.count == 1 ? "" : "s")")
+                Text(issueCountLabel)
                     .foregroundStyle(.secondary).font(.subheadline)
+                    .lineLimit(1)
+                    .help("\(issueCountLabel)\nMatching the filters, including children under collapsed rows")
             }
 
             liveStatusIndicator
@@ -415,6 +425,8 @@ struct IssueListView: View {
         .padding(.horizontal).padding(.vertical, 8)
         .background(.bar)
     }
+
+    private var issueCountLabel: String { issueCountText(total: totalIssueCount, topLevel: issues.count) }
 
     // MARK: - Live/Manual Status Indicator
 
@@ -1096,14 +1108,14 @@ struct IssueListView: View {
             tree = clientSideSearchFilter(tree, query: searchQuery, scope: searchScope)
         }
         issues = tree
+        let validIDs = allIssueIDs(in: tree)
+        totalIssueCount = validIDs.count
 
         // Until the store has loaded, the list is empty for lack of data, not because the
         // saved IDs are gone; pruning now would wipe the persisted expansion state.
         guard store?.hasLoaded == true else { return }
 
-        // Clean up persisted state: remove IDs that no longer exist
-        let validIDs = allIssueIDs(in: issues)
-
+        // Clean up persisted state (remove IDs that no longer exist).
         // Restore selection from SceneStorage (after issues are loaded)
         let restoredSelection = decodeIDSet(selectedIDsJSON).intersection(validIDs)
         if restoredSelection != selectedIDs { selectedIDs = restoredSelection }

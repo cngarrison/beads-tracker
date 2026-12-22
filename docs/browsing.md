@@ -8,6 +8,10 @@ The list shows every issue in the repository. Epics expand to show their childre
 list stays fast with a thousand issues because filtering, searching and sorting happen in
 memory, without running `bd` each time.
 
+The count above the list, such as *281 issues · 234 top-level*, covers every issue that matches
+the filters, including children under collapsed rows. Top-level issues are the ones not nested
+under another. When nothing is nested, only the total is shown.
+
 ## Filter and sort
 
 The menus above the list filter by **status**, **priority**, **type** and **label**. The type
