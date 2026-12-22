@@ -34,8 +34,29 @@ import Foundation
          "notes": "FILTER", "status": "open", "priority": 2, "updated_at": "2026-11-02T00:00:00Z"}
         """#
         let detail = try JSONDecoder().decode(BeadsIssueDetail.self, from: Data(json.utf8))
-        check(findMatchCount("filter", in: detail), 3)   // the title is not a searched section
-        check(findMatchCount("missing", in: detail), 0)
-        check(findMatchCount("", in: detail), 0)
+        func matches(_ term: String) -> Int { findUnits(term, in: [detail]).reduce(0) { $0 + $1.sourceCount } }
+        check(matches("filter"), 3)   // the title is not a searched section
+        check(matches("missing"), 0)
+        check(matches(""), 0)
+    }
+
+    test("ReviewTools: find steps through every match and wraps round") {
+        let json = #"""
+        {"id": "x-1", "title": "T", "description": "filter, filter", "status": "open", "priority": 2,
+         "updated_at": "2026-11-02T00:00:00Z", "comments": [
+           {"id": "c1", "author": "a", "text": "nothing", "created_at": "2026-11-02T00:00:00Z"},
+           {"id": "c2", "author": "a", "text": "filter", "created_at": "2026-11-02T00:00:00Z"}]}
+        """#
+        let detail = try JSONDecoder().decode(BeadsIssueDetail.self, from: Data(json.utf8))
+        let units = findUnits("filter", in: [detail])
+        let navigator = FindNavigator()
+        navigator.reset(term: "filter")
+        @MainActor func places(forward: Bool) -> [Int?] {
+            (0..<4).map { _ in navigator.move(forward: forward, units: units); return navigator.ordinal(units) }
+        }
+        check(places(forward: true), [1, 2, 3, 1])
+        check(places(forward: false), [3, 2, 1, 3])
+        navigator.reset(term: "other")
+        check(navigator.ordinal(units), nil)
     }
 }

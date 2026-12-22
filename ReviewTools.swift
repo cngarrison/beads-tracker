@@ -141,18 +141,211 @@ func reviewSections(_ d: BeadsIssueDetail) -> [(String, String)] {
     return sections
 }
 
-/// Case-insensitive count of `term` across the rendered sections of an issue (the find bar's total).
-func findMatchCount(_ term: String, in d: BeadsIssueDetail) -> Int {
-    guard !term.isEmpty else { return 0 }
+/// Case-insensitive count of `term` in a section's Markdown.
+private func occurrences(of term: String, in text: String) -> Int {
     var count = 0
-    for (_, text) in reviewSections(d) {
-        var range = text.startIndex..<text.endIndex
-        while let found = text.range(of: term, options: .caseInsensitive, range: range) {
-            count += 1
-            range = found.upperBound..<text.endIndex
-        }
+    var range = text.startIndex..<text.endIndex
+    while let found = text.range(of: term, options: .caseInsensitive, range: range) {
+        count += 1
+        range = found.upperBound..<text.endIndex
     }
     return count
+}
+
+// MARK: - Find navigation
+
+/// One separately rendered piece of an issue that Find in details searches (each is its own
+/// web view), in display order.
+struct FindUnit {
+    let key: String
+    let issueID: String
+    /// Matches in the Markdown source; used until the web view reports how many it marked.
+    let sourceCount: Int
+}
+
+func findKey(_ issueID: String, _ section: String) -> String { "\(issueID)/\(section)" }
+
+func findUnits(_ term: String, in details: [BeadsIssueDetail]) -> [FindUnit] {
+    guard !term.isEmpty else { return [] }
+    var units: [FindUnit] = []
+    func add(_ issueID: String, _ section: String, _ text: String) {
+        units.append(FindUnit(key: findKey(issueID, section), issueID: issueID,
+                              sourceCount: occurrences(of: term, in: text)))
+    }
+    for d in details {
+        for (section, text) in reviewSections(d) where section != "Comments" { add(d.id, section, text) }
+        for c in d.comments ?? [] { add(d.id, "comment-\(c.id)", c.text) }   // one web view each
+    }
+    return units
+}
+
+/// Moves Find in details from match to match. Matches live in many web views, some not made
+/// yet (cards off screen in the LazyVStack), so this keeps the current position and tells the
+/// web view that holds it to mark and reveal the match, now or once it has rendered.
+@MainActor
+final class FindNavigator: ObservableObject {
+    struct Position: Equatable { let key: String; let index: Int }
+
+    @Published private(set) var current: Position? = nil
+    /// Matches each web view marked. Can differ from the source count: a term inside a link's
+    /// address isn't shown, and one split by bold or code markers isn't marked.
+    @Published private var marked: [String: Int] = [:]
+
+    /// Scrolls the panel to an issue's card, so its web views get made.
+    var scrollToCard: ((String, UnitPoint) -> Void)? = nil
+
+    private final class WeakView { weak var view: MarkdownWebView.Coordinator?
+        init(_ v: MarkdownWebView.Coordinator) { view = v } }
+    /// The live web views per key. Usually one, but while scrolling the LazyVStack can make a
+    /// card twice and drop either copy, so the newest isn't always the one on screen.
+    private var views: [String: [WeakView]] = [:]
+    private var term = ""
+    private var units: [FindUnit] = []
+    private var forward = true
+    /// Running while the current match's card is brought into the panel (see bringIntoView).
+    private var revealTask: Task<Void, Never>? = nil
+
+    func reset(term: String) {
+        self.term = term
+        if current != nil { current = nil }
+        if !marked.isEmpty { marked = [:] }
+        stopRevealing()
+    }
+
+    private func count(_ u: FindUnit) -> Int { marked[u.key] ?? u.sourceCount }
+
+    func total(_ units: [FindUnit]) -> Int { units.reduce(0) { $0 + count($1) } }
+
+    /// 1-based place of the current match among all of them.
+    func ordinal(_ units: [FindUnit]) -> Int? {
+        guard let current, let i = units.firstIndex(where: { $0.key == current.key }) else { return nil }
+        return units[..<i].reduce(0) { $0 + count($1) } + current.index + 1
+    }
+
+    /// Goes to the next or previous match, wrapping round at the ends.
+    func move(forward: Bool, units: [FindUnit]) {
+        self.units = units
+        self.forward = forward
+        if let current, let i = units.firstIndex(where: { $0.key == current.key }) {
+            let next = current.index + (forward ? 1 : -1)
+            if next >= 0 && next < count(units[i]) { go(units[i], next) } else { leave(unitAt: i) }
+        } else {
+            leave(unitAt: forward ? units.count - 1 : 0)
+        }
+    }
+
+    /// The nearest match in another web view, in the current direction (or back round to this one).
+    private func leave(unitAt start: Int) {
+        guard !units.isEmpty else { return }
+        for step in 1...units.count {
+            let i = ((start + (forward ? step : -step)) % units.count + units.count) % units.count
+            let n = count(units[i])
+            if n > 0 { go(units[i], forward ? 0 : n - 1); return }
+        }
+        current = nil
+        stopRevealing()
+    }
+
+    private func go(_ unit: FindUnit, _ index: Int) {
+        if let old = current, old.key != unit.key {
+            for v in views[old.key] ?? [] { v.view?.selectMatch(nil) }
+        }
+        current = Position(key: unit.key, index: index)
+        stopRevealing()
+        bringIntoView(unit.issueID)
+    }
+
+    /// The web view for a key if it can show a match now. The LazyVStack takes cards out of the
+    /// window when they scroll away but may keep them alive, and those can't scroll the panel.
+    private func readyView(_ key: String) -> MarkdownWebView.Coordinator? {
+        guard marked[key] != nil else { return nil }
+        return views[key]?.last { $0.view?.webView?.window != nil }?.view
+    }
+
+    /// Whether an event is the user scrolling the panel or clicking in it (which includes
+    /// dragging its scroller). Momentum left over from a scroll before the move doesn't count.
+    private func isUserMovingPanel(_ event: NSEvent) -> Bool {
+        if event.type == .scrollWheel, !event.momentumPhase.isEmpty || event.scrollingDeltaY == 0 { return false }
+        let live = views.values.joined().compactMap { $0.view?.webView }.first { $0.window != nil }
+        guard let panel = live?.enclosingScrollView, event.window === panel.window else { return false }
+        return panel.bounds.contains(panel.convert(event.locationInWindow, from: nil))
+    }
+
+    var isRevealing: Bool { revealTask != nil }
+
+    private func stopRevealing() {
+        revealTask?.cancel()
+        revealTask = nil
+    }
+
+    /// Marks the current match and scrolls it into view, going to its card first if that isn't
+    /// in the panel. Asking once isn't enough: ScrollViewReader sometimes ignores a request for
+    /// a card the LazyVStack hasn't made, and cards are placed by estimated heights, so the match
+    /// moves as sections grow to their measured ones. So check, and ask again until it stays put
+    /// or the user scrolls or clicks in the panel.
+    private func bringIntoView(_ issueID: String) {
+        revealTask = Task { [weak self] in
+            let monitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .leftMouseDown]) { [weak self] event in
+                if self?.isUserMovingPanel(event) == true { self?.stopRevealing() }
+                return event
+            }
+            defer { if let monitor { NSEvent.removeMonitor(monitor) } }
+            let anchors: [UnitPoint] = [.top, .center, .bottom]   // a repeat of the same request can be ignored
+            var selected: MarkdownWebView.Coordinator? = nil
+            var settled = 0
+            for attempt in 0..<40 {   // 10 s at most
+                guard let self, !Task.isCancelled, let current = self.current else { return }
+                if let view = self.readyView(current.key) {
+                    if view === selected, view.matchIsVisible {
+                        settled += 1
+                        if settled == 3 { break }
+                    } else {
+                        settled = 0
+                        selected = view
+                        view.selectMatch(current.index)
+                    }
+                } else {
+                    settled = 0
+                    self.scrollToCard?(issueID, anchors[attempt % anchors.count])
+                }
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+            if !Task.isCancelled { self?.revealTask = nil }
+        }
+    }
+
+    // MARK: Called by the web views
+
+    func register(_ view: MarkdownWebView.Coordinator, key: String) {
+        views[key] = (views[key] ?? []).filter { $0.view != nil && $0.view !== view } + [WeakView(view)]
+    }
+
+    /// A web view finished marking `term`.
+    func didMark(_ count: Int, term: String, key: String) {
+        guard term == self.term, !term.isEmpty else { return }
+        if marked[key] != count { marked[key] = count }
+        guard let current, current.key == key else { return }
+        if count == 0 {
+            // Only in the source (e.g. a link's address): carry on to one that shows. If the user
+            // isn't waiting for a match (a live update removed this one), don't move the panel.
+            if isRevealing, let i = units.firstIndex(where: { $0.key == key }) { leave(unitAt: i) } else { self.current = nil }
+            return
+        }
+        let index = min(current.index, count - 1)
+        if index != current.index { self.current = Position(key: key, index: index) }
+        // Marking clears the current match's colour. If bringIntoView is running, it sees that
+        // the match has to be found again and scrolls to it.
+        readyView(key)?.selectMatch(index, reveal: false)
+    }
+}
+
+private struct FindNavigatorKey: EnvironmentKey { static let defaultValue: FindNavigator? = nil }
+extension EnvironmentValues {
+    /// Set on the detail panel's cards; nil elsewhere (sheets have no find bar).
+    var findNavigator: FindNavigator? {
+        get { self[FindNavigatorKey.self] }
+        set { self[FindNavigatorKey.self] = newValue }
+    }
 }
 
 // MARK: - Reply identity and formatting

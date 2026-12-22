@@ -12,6 +12,10 @@ notes. The bar above the detail cards helps you get through them.
 **Find in details** (`⌥⌘F`) highlights a word in every section and comment of the issues shown
 in the detail panel, and counts the matches. (`⌘F` stays the list's search.)
 
+Press `Return` or `⌘G` for the next match and `⇧⌘G` for the previous one, or use the arrows
+beside the count. The panel scrolls to the match and shows it in orange; the count becomes your
+place, such as *3 of 12*. After the last match it goes back to the first.
+
 ## Needs you
 
 **Needs you** adds a box to the top of each card listing the questions and decisions waiting on

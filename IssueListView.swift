@@ -112,6 +112,7 @@ struct IssueListView: View {
     @FocusState private var searchFocused: Bool
     // Detail panel review bar: find-in-details term and "Needs you" mode
     @State private var panelFind: String = ""
+    @StateObject private var findNavigator = FindNavigator()
     // "Needs you" is on for the issues it was turned on for (this window, until relaunch),
     // or for every issue when Always is chosen (kept across relaunch).
     @SceneStorage("needsYouAlways") private var needsYouAlways = false
@@ -120,6 +121,7 @@ struct IssueListView: View {
     /// Bumped when the user changes the search, scope, sort or a filter, to scroll the list to the top.
     @State private var scrollToTopTick = 0
     @FocusState private var panelFindFocused: Bool
+    @State private var reviewBarWidth: CGFloat = 400   // measured; decides where the match controls go
     
     // Expanded state: computed property works fine with DisclosureGroup
     private var expandedIDs: Set<String> {
@@ -656,30 +658,39 @@ struct IssueListView: View {
             } else {
                 reviewBar
                 Divider()
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(panelContents, id: \.id) { detail in
-                            IssueDetailCard(detail: detail,
-                                            onEdit: { openEditor(for: detail.id) },
-                                            findTerm: panelFind,
-                                            needsYouMode: needsYouAlways || needsYouIDs.contains(detail.id),
-                                            workingDirectory: workingDirectory,
-                                            onNotesAppended: { refreshAfterOwnChange() })
-                                .onAppear {
-                                    visibleCardIDs.insert(detail.id)
-                                    requestComments(detail.id)
-                                }
-                                .onDisappear {
-                                    visibleCardIDs.remove(detail.id)
-                                    commentQueue.removeAll { $0 == detail.id }
-                                }
-                            if detail.id != panelContents.last?.id {
-                                Divider().padding(.vertical, 4)
+                detailCards
+            }
+        }
+    }
+
+    /// The selected issues' cards. Separate from detailPanel to keep the type-checker fast.
+    private var detailCards: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(panelContents, id: \.id) { detail in
+                        IssueDetailCard(detail: detail,
+                                        onEdit: { openEditor(for: detail.id) },
+                                        findTerm: panelFind,
+                                        needsYouMode: needsYouAlways || needsYouIDs.contains(detail.id),
+                                        workingDirectory: workingDirectory,
+                                        onNotesAppended: { refreshAfterOwnChange() })
+                            .environment(\.findNavigator, findNavigator)
+                            .onAppear {
+                                visibleCardIDs.insert(detail.id)
+                                requestComments(detail.id)
                             }
+                            .onDisappear {
+                                visibleCardIDs.remove(detail.id)
+                                commentQueue.removeAll { $0 == detail.id }
+                            }
+                        if detail.id != panelContents.last?.id {
+                            Divider().padding(.vertical, 4)
                         }
                     }
                 }
             }
+            .onAppear { findNavigator.scrollToCard = { proxy.scrollTo($0, anchor: $1) } }
         }
     }
 
@@ -687,6 +698,33 @@ struct IssueListView: View {
 
     /// Find-in-details field, the "Needs you" toggle and review settings, above the cards.
     private var reviewBar: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            reviewBarFirstRow
+            if !panelFind.isEmpty && reviewBarIsNarrow {
+                HStack(spacing: 4) { findMatchControls }
+            }
+        }
+        .padding(.horizontal).padding(.vertical, 5)
+        .background {
+            GeometryReader { geo in
+                Color.clear
+                    .onAppear { reviewBarWidth = geo.size.width }
+                    .onChange(of: geo.size.width) { reviewBarWidth = $0 }
+            }
+        }
+        .background {
+            // ⌥⌘F focuses the find field (⌘F belongs to the issue list's search)
+            Button("Find in Details") { focusOrSelectAll($panelFindFocused) }
+                .keyboardShortcut("f", modifiers: [.command, .option])
+                .opacity(0).frame(width: 0, height: 0)
+                .accessibilityHidden(true)
+        }
+    }
+
+    /// Too narrow for the match controls beside the find field, so they get their own row.
+    private var reviewBarIsNarrow: Bool { reviewBarWidth < (needsYouAlways ? 440 : 400) }
+
+    private var reviewBarFirstRow: some View {
         HStack(spacing: 8) {
             HStack(spacing: 4) {
                 Image(systemName: "text.magnifyingglass").foregroundStyle(.secondary)
@@ -695,16 +733,9 @@ struct IssueListView: View {
                     .font(.subheadline)
                     .focused($panelFindFocused)
                     .onExitCommand { panelFind = "" }
-                if !panelFind.isEmpty {
-                    let count = panelContents.reduce(0) { $0 + findMatchCount(panelFind, in: $1) }
-                    Text(count == 0 ? "No matches" : count == 1 ? "1 match" : "\(count) matches")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .fixedSize()
-                    Button { panelFind = "" } label: {
-                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                }
+                    .onSubmit { findNavigator.move(forward: true, units: panelFindUnits) }
+                    .onChange(of: panelFind) { findNavigator.reset(term: $0) }
+                if !panelFind.isEmpty && !reviewBarIsNarrow { findMatchControls }
             }
             Spacer(minLength: 4)
             needsYouMenu
@@ -719,14 +750,41 @@ struct IssueListView: View {
                 ReviewSettingsView()
             }
         }
-        .padding(.horizontal).padding(.vertical, 5)
-        .background {
-            // ⌥⌘F focuses the find field (⌘F belongs to the issue list's search)
-            Button("Find in Details") { focusOrSelectAll($panelFindFocused) }
-                .keyboardShortcut("f", modifiers: [.command, .option])
-                .opacity(0).frame(width: 0, height: 0)
-                .accessibilityHidden(true)
+    }
+
+    /// The match count, previous/next and clear buttons. Separate from reviewBar to keep the
+    /// type-checker fast (see bt-kch).
+    @ViewBuilder
+    private var findMatchControls: some View {
+        let units = panelFindUnits
+        let count = findNavigator.total(units)
+        Text(findCountLabel(count, at: findNavigator.ordinal(units)))
+            .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+            .fixedSize()
+        Button { findNavigator.move(forward: false, units: units) } label: {
+            Image(systemName: "chevron.up")
         }
+        .buttonStyle(.borderless).disabled(count == 0)
+        .keyboardShortcut("g", modifiers: [.command, .shift])
+        .help("Previous match (\u{21E7}\u{2318}G)")
+        Button { findNavigator.move(forward: true, units: units) } label: {
+            Image(systemName: "chevron.down")
+        }
+        .buttonStyle(.borderless).disabled(count == 0)
+        .keyboardShortcut("g", modifiers: .command)
+        .help("Next match (Return or \u{2318}G)")
+        Button { panelFind = "" } label: {
+            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var panelFindUnits: [FindUnit] { findUnits(panelFind, in: panelContents) }
+
+    private func findCountLabel(_ count: Int, at ordinal: Int?) -> String {
+        if count == 0 { return "No matches" }
+        if let ordinal { return "\(ordinal) of \(count)" }
+        return count == 1 ? "1 match" : "\(count) matches"
     }
 
     /// True when "Needs you" is on for every issue shown in the panel.
@@ -743,7 +801,7 @@ struct IssueListView: View {
             .disabled(needsYouAlways)
             Toggle("Always Show", isOn: $needsYouAlways)
         } label: {
-            Label(needsYouAlways ? "Needs you: Always" : "Needs you",
+            Label(needsYouAlways && reviewBarWidth >= 340 ? "Needs you: Always" : "Needs you",
                   systemImage: needsYouShown ? "person.fill.questionmark" : "person.badge.clock")
         } primaryAction: {
             toggleNeedsYouForShown()
@@ -1810,25 +1868,25 @@ struct IssueDetailCard: View {
 
             // Description
             if let desc = detail.description, !desc.isEmpty {
-                MarkdownSection(title: "Description", markdown: desc,
+                MarkdownSection(title: "Description", markdown: desc, findKey: findKey(detail.id, "Description"),
                                 findTerm: findTerm, flagged: flagged("Description", in: items))
             }
 
             // Design notes
             if let design = detail.design, !design.isEmpty {
-                MarkdownSection(title: "Design", markdown: design,
+                MarkdownSection(title: "Design", markdown: design, findKey: findKey(detail.id, "Design"),
                                 findTerm: findTerm, flagged: flagged("Design", in: items))
             }
 
             // Acceptance Criteria
             if let ac = detail.acceptanceCriteria, !ac.isEmpty {
-                MarkdownSection(title: "Acceptance Criteria", markdown: ac,
+                MarkdownSection(title: "Acceptance Criteria", markdown: ac, findKey: findKey(detail.id, "Acceptance Criteria"),
                                 findTerm: findTerm, flagged: flagged("Acceptance Criteria", in: items))
             }
 
             // Notes
             if let notes = detail.notes, !notes.isEmpty {
-                MarkdownSection(title: "Notes", markdown: notes,
+                MarkdownSection(title: "Notes", markdown: notes, findKey: findKey(detail.id, "Notes"),
                                 findTerm: findTerm, flagged: flagged("Notes", in: items))
             }
 
@@ -1871,7 +1929,7 @@ struct IssueDetailCard: View {
                                 Spacer()
                                 Text(comment.createdAt).font(.caption2).foregroundStyle(.secondary)
                             }
-                            MarkdownBody(markdown: comment.text,
+                            MarkdownBody(markdown: comment.text, findKey: findKey(detail.id, "comment-\(comment.id)"),
                                          findTerm: findTerm, flagged: flagged("Comments", in: items))
                         }
                         .padding(8)
@@ -2116,11 +2174,12 @@ struct IssueDetailCard: View {
 
 struct MarkdownBody: View {
     let markdown: String
+    var findKey: String = ""
     var findTerm: String = ""
     var flagged: [String] = []
     @State private var renderedHeight: CGFloat = 40
     var body: some View {
-        MarkdownWebView(markdown: markdown, findTerm: findTerm, flagged: flagged, height: $renderedHeight)
+        MarkdownWebView(markdown: markdown, findKey: findKey, findTerm: findTerm, flagged: flagged, height: $renderedHeight)
             .frame(height: renderedHeight)
     }
 }
@@ -2128,6 +2187,7 @@ struct MarkdownBody: View {
 struct MarkdownSection: View {
     let title: String
     let markdown: String
+    var findKey: String = ""       // this section's place in Find in details; "" = not searched
     var findTerm: String = ""
     var flagged: [String] = []
     @State private var renderedHeight: CGFloat = 40
@@ -2139,7 +2199,7 @@ struct MarkdownSection: View {
                 .fontWeight(.semibold)
                 .foregroundStyle(.secondary)
                 .textCase(.uppercase)
-            MarkdownWebView(markdown: markdown, findTerm: findTerm, flagged: flagged, height: $renderedHeight)
+            MarkdownWebView(markdown: markdown, findKey: findKey, findTerm: findTerm, flagged: flagged, height: $renderedHeight)
                 .frame(height: renderedHeight)
         }
     }
@@ -2157,9 +2217,11 @@ class NonScrollingWebView: WKWebView {
 
 struct MarkdownWebView: NSViewRepresentable {
     let markdown: String
+    var findKey: String = ""       // identifies this view to the find navigator
     var findTerm: String = ""      // highlighted with <mark> wherever it occurs
     var flagged: [String] = []     // quotes whose blocks are highlighted as "Needs you"
     @Binding var height: CGFloat
+    @Environment(\.findNavigator) private var findNavigator
 
     func makeCoordinator() -> Coordinator { Coordinator(height: $height) }
 
@@ -2177,6 +2239,12 @@ struct MarkdownWebView: NSViewRepresentable {
     func updateNSView(_ webView: NonScrollingWebView, context: Context) {
         let isDark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let c = context.coordinator
+        c.webView = webView
+        if c.findKey != findKey || c.navigator !== findNavigator {
+            c.findKey = findKey
+            c.navigator = findNavigator
+            if !findKey.isEmpty { findNavigator?.register(c, key: findKey) }
+        }
         c.findTerm = findTerm
         c.flagged = flagged
         // Reload only when the content changes; highlight changes are applied in place, so
@@ -2196,6 +2264,10 @@ struct MarkdownWebView: NSViewRepresentable {
         var loadedMarkdown: String? = nil
         var loadedDark = false
         var isLoaded = false
+        var findKey = ""
+        weak var navigator: FindNavigator?
+        weak var webView: WKWebView?
+        private var matchBox: NSRect? = nil   // the current match, in the web view's coordinates
         var findTerm = ""
         var flagged: [String] = []
         private var applied: (String, [String])? = nil
@@ -2219,7 +2291,34 @@ struct MarkdownWebView: NSViewRepresentable {
             applied = (findTerm, flagged)
             guard let data = try? JSONSerialization.data(withJSONObject: [findTerm, flagged]),
                   let args = String(data: data, encoding: .utf8) else { return }
-            webView.evaluateJavaScript("btHighlight.apply(null, \(args))", completionHandler: nil)
+            let term = findTerm, key = findKey
+            webView.evaluateJavaScript("btHighlight.apply(null, \(args))") { [weak navigator] result, _ in
+                guard let count = result as? Int else { return }
+                navigator?.didMark(count, term: term, key: key)
+            }
+        }
+
+        /// Marks the `index`th match as the current one (nil: none) and scrolls the panel to it.
+        func selectMatch(_ index: Int?, reveal: Bool = true) {
+            matchBox = nil
+            guard let webView else { return }
+            webView.evaluateJavaScript("btSelect(\(index ?? -1))") { [weak self, weak webView] result, _ in
+                // The user may have started scrolling since this was asked for.
+                guard reveal, self?.navigator?.isRevealing == true,
+                      let webView, let box = result as? [Double], box.count == 4 else { return }
+                // The page doesn't scroll itself, so its coordinates are the web view's (which is
+                // flipped, like the page). A margin keeps the match off the panel's edge.
+                let match = NSRect(x: box[0], y: box[1], width: box[2], height: box[3])
+                self?.matchBox = match
+                webView.scrollToVisible(match.insetBy(dx: 0, dy: -60))
+            }
+        }
+
+        /// Whether the match last marked by selectMatch is inside the panel's visible part.
+        var matchIsVisible: Bool {
+            guard let webView, let matchBox, let panel = webView.enclosingScrollView?.documentView else { return false }
+            let visible = panel.visibleRect, box = panel.convert(matchBox, from: webView)
+            return box.minY >= visible.minY && box.maxY <= visible.maxY
         }
     }
 }
@@ -2283,6 +2382,7 @@ strong { font-weight: 600; }
 em { font-style: italic; }
 a { color: \(dark ? "#7ab3f5" : "#0066cc"); text-decoration: none; }
 mark.bt-find { background: #ffd54f; color: #000; border-radius: 2px; }
+mark.bt-current { background: #ff9500; }
 .bt-flag { background: \(dark ? "rgba(255,159,10,0.22)" : "rgba(255,149,0,0.16)"); box-shadow: -4px 0 0 #ff9500; border-radius: 2px; }
 </style>
 <script>\(markdownHighlightScript)</script>
@@ -2294,7 +2394,8 @@ mark.bt-find { background: #ffd54f; color: #000; border-radius: 2px; }
 
 /// `btHighlight(term, quotes)`: marks every case-insensitive occurrence of `term`, and flags
 /// each block whose text contains one of `quotes` (compared without markdown markers, case or
-/// extra whitespace, since the quotes come from the markdown source or from Claude).
+/// extra whitespace, since the quotes come from the markdown source or from Claude). Returns the
+/// number of occurrences marked. `btSelect(i)` marks the `i`th one as current and returns its box.
 private let markdownHighlightScript = #"""
 function btNorm(s) { return s.toLowerCase().replace(/[*_`]/g, '').replace(/\s+/g, ' ').trim(); }
 function btHighlight(term, quotes) {
@@ -2333,6 +2434,14 @@ function btHighlight(term, quotes) {
     node.parentNode.replaceChild(frag, node);
   });
   return n;
+}
+function btSelect(index) {
+  document.querySelectorAll('mark.bt-current').forEach(function (m) { m.classList.remove('bt-current'); });
+  var m = document.querySelectorAll('mark.bt-find')[index];
+  if (!m) return null;
+  m.classList.add('bt-current');
+  var r = m.getBoundingClientRect();
+  return [r.left, r.top, r.width, r.height];
 }
 """#
 

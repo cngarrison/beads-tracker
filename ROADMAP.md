@@ -15,7 +15,7 @@ Pull requests are very welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for how t
 - **Open the issue edit sheet in its own window**, as a step towards multi-window and
   multi-project work (`bt-5od`).
 - **Group the Issues list** by type, status or label (`bt-5pe`).
-- **Search comments**, and find-in-details next/previous match navigation (`bt-sav`, `bt-c6h`).
+- **Search comments** (`bt-sav`).
 - **Keep unsent reply text across quit** with the existing draft protection (`bt-0x9`).
 - **Diagnostics window** listing recent `bd` commands and Claude requests with timings (`bt-5l9`).
 - **Freeform Claude actions**: split an issue into children, bulk updates, a plain-words
