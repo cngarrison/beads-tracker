@@ -59,4 +59,33 @@ import Foundation
         navigator.reset(term: "other")
         check(navigator.ordinal(units), nil)
     }
+
+    test("ReviewTools: an unsent reply is saved as it is typed, until it is removed") {
+        let store = ReplyDraftStore()
+        let reply = store.open(workspace: "/w", issueID: "x-1", item: "q", ref: "Keep it?", label: "Q1.")
+        check(ReplyDraftStore().drafts(workspace: "/w", issueID: "x-1").count, 0)   // nothing typed yet
+        reply.text = "Yes, because"
+
+        let relaunched = ReplyDraftStore()   // reads what was saved, as after a quit
+        let restored = relaunched.drafts(workspace: "/w", issueID: "x-1")
+        check(restored.map(\.text), ["Yes, because"])
+        check(restored.first?.ref, "Keep it?")
+        check(restored.first?.label, "Q1.")
+        check(relaunched.drafts(workspace: "/other", issueID: "x-1").count, 0)
+        check(relaunched.drafts(workspace: "/w", issueID: "x-2").count, 0)
+
+        restored.forEach(relaunched.remove)
+        check(ReplyDraftStore().drafts(workspace: "/w", issueID: "x-1").count, 0)
+    }
+
+    test("ReviewTools: opening another reply keeps typed drafts and closes blank ones") {
+        let store = ReplyDraftStore()
+        let note = store.open(workspace: "/w", issueID: "x-1")
+        note.text = "A note"
+        store.open(workspace: "/w", issueID: "x-1", item: "a", ref: "A?")
+        store.open(workspace: "/w", issueID: "x-1", item: "b", ref: "B?")
+        check(store.drafts(workspace: "/w", issueID: "x-1").map(\.item), [nil, "b"])
+        check(store.open(workspace: "/w", issueID: "x-1") === note, true)
+        store.remove(note)
+    }
 }

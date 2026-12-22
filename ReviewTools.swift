@@ -1021,6 +1021,104 @@ final class NeedsYouAI: ObservableObject {
     }
 }
 
+// MARK: - Reply drafts
+
+/// A reply or note being written in the detail panel. `item` is the question's `ReviewItem.id`;
+/// it, `ref` and `label` are nil for a plain note.
+@MainActor
+final class ReplyDraft: ObservableObject, Identifiable {
+    let workspace: String
+    let issueID: String
+    let item: String?
+    let ref: String?
+    let label: String?
+    @Published var text: String { didSet { onChange?() } }
+    /// Kept here rather than in the editor, which can leave the panel while the reply is saved.
+    @Published var isSaving = false
+    @Published var error: String? = nil
+    fileprivate var onChange: (() -> Void)? = nil
+
+    init(workspace: String, issueID: String, item: String?, ref: String?, label: String?, text: String = "") {
+        self.workspace = workspace
+        self.issueID = issueID
+        self.item = item
+        self.ref = ref
+        self.label = label
+        self.text = text
+    }
+
+    var isBlank: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+}
+
+/// The replies and notes not yet added to Notes. Text is saved to UserDefaults as it is typed,
+/// so it survives a quit (or a crash) without asking, and its editor is open again when the
+/// issue is next shown. Only opening and closing a draft redraws the cards; typing doesn't.
+@MainActor
+final class ReplyDraftStore: ObservableObject {
+    static let shared = ReplyDraftStore()
+    private static let defaultsKey = "replyDrafts"
+
+    private struct Saved: Codable {
+        let workspace: String
+        let issueID: String
+        let item: String?
+        let ref: String?
+        let label: String?
+        let text: String
+    }
+
+    @Published private var drafts: [ReplyDraft] = []
+
+    init() {
+        guard let data = UserDefaults.standard.object(forKey: Self.defaultsKey) as? Data,
+              let saved = try? JSONDecoder().decode([Saved].self, from: data) else { return }
+        drafts = saved.map {
+            track(ReplyDraft(workspace: $0.workspace, issueID: $0.issueID, item: $0.item,
+                             ref: $0.ref, label: $0.label, text: $0.text))
+        }
+    }
+
+    func drafts(workspace: String, issueID: String) -> [ReplyDraft] {
+        drafts.filter { $0.workspace == workspace && $0.issueID == issueID }
+    }
+
+    /// The draft for this question (or the issue's note), started if there isn't one. The
+    /// issue's other drafts are closed if nothing has been typed in them.
+    @discardableResult
+    func open(workspace: String, issueID: String, item: String? = nil, ref: String? = nil, label: String? = nil) -> ReplyDraft {
+        for other in drafts(workspace: workspace, issueID: issueID) where other.item != item { closeIfBlank(other) }
+        if let draft = drafts(workspace: workspace, issueID: issueID).first(where: { $0.item == item }) { return draft }
+        let draft = track(ReplyDraft(workspace: workspace, issueID: issueID, item: item, ref: ref, label: label))
+        drafts.append(draft)
+        return draft
+    }
+
+    func remove(_ draft: ReplyDraft) {
+        drafts.removeAll { $0 === draft }
+        save()
+    }
+
+    func closeIfBlank(_ draft: ReplyDraft) {
+        if draft.isBlank && !draft.isSaving { remove(draft) }
+    }
+
+    private func track(_ draft: ReplyDraft) -> ReplyDraft {
+        draft.onChange = { [weak self] in self?.save() }
+        return draft
+    }
+
+    private func save() {
+        let saved = drafts.filter { !$0.isBlank }.map {
+            Saved(workspace: $0.workspace, issueID: $0.issueID, item: $0.item, ref: $0.ref, label: $0.label, text: $0.text)
+        }
+        if saved.isEmpty {
+            UserDefaults.standard.removeObject(forKey: Self.defaultsKey)
+        } else if let data = try? JSONEncoder().encode(saved) {
+            UserDefaults.standard.set(data, forKey: Self.defaultsKey)
+        }
+    }
+}
+
 // MARK: - API key storage (Keychain)
 
 enum AnthropicKeychain {
@@ -1105,53 +1203,64 @@ struct GrowingTextEditor: View {
 
 /// Inline editor for a reply or note, appended to the issue's Notes on submit.
 struct NoteReplyEditor: View {
-    let prefix: String                       // shown above the field, e.g. "CNG 2026-11-01:"
+    @ObservedObject var draft: ReplyDraft
+    let initials: String
+    /// False for a draft that was already there when its card was shown, so that selecting an
+    /// issue doesn't take the focus from the list.
+    let takesFocus: Bool
     let onSubmit: (String) async throws -> Void
-    let onCancel: () -> Void
-    @State private var text = ""
-    @State private var isSaving = false
-    @State private var error: String? = nil
     @FocusState private var focused: Bool
+
+    /// Shown above the field, e.g. "CNG 2026-11-01:"
+    private var prefix: String {
+        let head = "\(initials) \(replyDateStamp())"
+        guard let ref = draft.ref else { return head + ":" }
+        return "\(head) (re: \(replyReference(ref, label: draft.label))):"
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(prefix).font(.caption).foregroundStyle(.secondary)
-            GrowingTextEditor(text: $text, minHeight: 54)
+            GrowingTextEditor(text: $draft.text, minHeight: 54)
                 .focused($focused)
-            if let error {
+            if let error = draft.error {
                 Text(error).font(.caption).foregroundStyle(.red).textSelection(.enabled)
             }
+            // Several editors can be open, so the shortcuts belong to the one being typed in.
             HStack {
                 Spacer()
-                Button("Cancel", action: onCancel)
-                    .keyboardShortcut(.escape, modifiers: [])
+                Button("Cancel") { ReplyDraftStore.shared.remove(draft) }
+                    .keyboardShortcut(focused ? KeyboardShortcut(.escape, modifiers: []) : nil)
                 Button {
                     submit()
                 } label: {
-                    if isSaving { ProgressView().scaleEffect(0.6) } else { Text("Add to Notes") }
+                    if draft.isSaving { ProgressView().scaleEffect(0.6) } else { Text("Add to Notes") }
                 }
-                .keyboardShortcut(.return, modifiers: .command)
+                .keyboardShortcut(focused ? KeyboardShortcut(.return, modifiers: .command) : nil)
                 .buttonStyle(.borderedProminent)
-                .disabled(isSaving || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(draft.isSaving || draft.isBlank)
                 .help("Append to Notes (\u{2318}\u{21A9})")
             }
             .controlSize(.small)
         }
-        .onAppear { focused = true }
+        .onAppear { if takesFocus { focused = true } }
+        .onChange(of: takesFocus) { if $0 { focused = true } }   // Reply or note clicked while open
+        .onDisappear { ReplyDraftStore.shared.closeIfBlank(draft) }
     }
 
     private func submit() {
-        let answer = text
-        isSaving = true
-        error = nil
+        let draft = draft
+        let answer = draft.text
+        draft.isSaving = true
+        draft.error = nil
         Task {
             do {
                 try await onSubmit(answer)
-                onCancel()
+                ReplyDraftStore.shared.remove(draft)
             } catch {
-                self.error = error.localizedDescription
+                draft.error = error.localizedDescription
             }
-            isSaving = false
+            draft.isSaving = false
         }
     }
 }

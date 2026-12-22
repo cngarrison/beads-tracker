@@ -16,7 +16,6 @@ Pull requests are very welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for how t
   multi-project work (`bt-5od`).
 - **Group the Issues list** by type, status or label (`bt-5pe`).
 - **Search comments** (`bt-sav`).
-- **Keep unsent reply text across quit** with the existing draft protection (`bt-0x9`).
 - **Diagnostics window** listing recent `bd` commands and Claude requests with timings (`bt-5l9`).
 - **Freeform Claude actions**: split an issue into children, bulk updates, a plain-words
   filter, a cross-issue Needs-you inbox (`bt-ah4` and its children).
