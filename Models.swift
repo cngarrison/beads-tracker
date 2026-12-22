@@ -269,7 +269,7 @@ struct IssueFormFields: Codable {
         f.description        = detail.description ?? ""
         f.designNotes        = detail.design ?? ""
         f.acceptanceCriteria = detail.acceptanceCriteria ?? ""
-        f.assignee           = detail.assignee ?? detail.owner ?? ""  // prefer display name
+        f.assignee           = detail.assignee ?? ""   // not the owner: Save would assign it to them
         f.labels             = detail.labels?.joined(separator: ", ") ?? ""
         f.notes              = detail.notes ?? ""
         if let t = detail.issueType {

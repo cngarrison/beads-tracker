@@ -52,5 +52,6 @@ private let showJSON = #"""
         check(fields.priority, .p1)
         check(fields.labels, "claude, ui")
         check(fields.notes, "")
+        check(fields.assignee, "")   // unassigned, though it has an owner
     }
 }

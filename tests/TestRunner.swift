@@ -16,6 +16,7 @@ struct TestRunner {
             exit(1)
         }
         modelsTests()
+        beadsRunnerTests()
         workspaceStoreTests()
         reviewToolsTests()
         issueListViewTests()
