@@ -21,6 +21,8 @@ import Foundation
         let run = try WatcherRun(output: [0: [truncated(head: 500)], 500: [event(501)]])
         run.start()
         await waitUntil("the event after the head") { !run.received.isEmpty }
+        // Past the first retry (1.5 s): the first tail's exit must not stop or replace the second.
+        try await Task.sleep(nanoseconds: 2_000_000_000)
         check(run.received, [501])
         check(run.resyncs, 1)
         check(run.tails, ["0", "500"])
@@ -57,13 +59,14 @@ private func event(_ seq: Int) -> String {
     #"{"seq":\#(seq),"ts":"2026-11-02T00:00:00Z","op":"update","issue_id":"t-\#(seq)","actor":"Test","issue":null}"#
 }
 
-/// The line for a checkpoint older than the journal, as `bd events tail --help` gives it.
+/// The line for a checkpoint older than the journal, as bd 1.4.0 prints it with --json.
 private func truncated(head: Int) -> String {
-    #"{"code":"events_journal_truncated","since":0,"floor":400,"head":\#(head)}"#
+    #"{"code":"events_journal_truncated","error":"events journal truncated","floor":400,"head":\#(head),"since":0}"#
 }
 
 /// A watcher on a temporary workspace, with a fake `bd` whose `events tail --since N --follow`
-/// prints `output[N]` and then waits, as the real one does.
+/// prints `output[N]` and then waits, as the real one does. Also like the real one, it exits
+/// after a truncation, and gives that as a record only with --json.
 @MainActor private final class WatcherRun {
     let watcher = BeadsEventsWatcher()
     private(set) var received: [Int] = []
@@ -76,7 +79,13 @@ private func truncated(head: Int) -> String {
     #!/bin/sh
     echo "$$ $*" >> calls
     if [ "$1 $2 $3 $5" = "events tail --since --follow" ]; then
-        if [ -f "since-$4" ]; then /bin/cat "since-$4"; fi
+        if [ -f "since-$4" ]; then
+            if /usr/bin/grep -q events_journal_truncated "since-$4"; then
+                if [ "$6" = "--json" ]; then /bin/cat "since-$4"; else echo "Error: events journal truncated" >&2; fi
+                exit 1
+            fi
+            /bin/cat "since-$4"
+        fi
         exec /bin/sleep 300
     fi
     """

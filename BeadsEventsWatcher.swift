@@ -333,7 +333,9 @@ final class BeadsEventsWatcher: ObservableObject {
         let dir = workingDirectory
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        p.arguments = ["bd", "events", "tail", "--since", String(since), "--follow"]
+        // Without --json, a pruned checkpoint is reported only as text on stderr (bt-bw1).
+        // Event lines are the same either way.
+        p.arguments = ["bd", "events", "tail", "--since", String(since), "--follow", "--json"]
         p.environment = BeadsRunner.pathHelperEnvironment()
         if !dir.isEmpty { p.currentDirectoryURL = URL(fileURLWithPath: dir) }
         BTLog.log("[\(instanceID)] spawnTailProcess args=\(p.arguments ?? []) dir=\(dir)", category: "events")
@@ -384,6 +386,9 @@ final class BeadsEventsWatcher: ObservableObject {
         p.terminationHandler = { [weak self] proc in
             guard let self else { return }
             Task { @MainActor in
+                // After a truncation bd exits by itself, and its exit can arrive once the tail
+                // that replaced it is running. That one must not be taken for the one that ended.
+                guard self.process === proc else { return }
                 self.handleProcessTermination(status: proc.terminationStatus)
             }
         }
@@ -456,6 +461,8 @@ final class BeadsEventsWatcher: ObservableObject {
         let gen = generation
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self, self.workingDirectory == dir, self.generation == gen, !self.intentionallyStopped else { return }
+            // Already replaced: the exit arrived before the truncation record that explains it.
+            guard self.process == nil else { return }
             let since = Self.checkpoint(for: dir) ?? 0
             self.spawnTailProcess(since: since)
         }
