@@ -40,6 +40,29 @@ private struct EventsTruncationError: Decodable {
     let since: Int?
 }
 
+/// One decoded line of tail output.
+private enum TailRecord {
+    case event(JournalEvent)
+    case truncated(EventsTruncationError)
+
+    /// Safe to call off the main actor. Nil (and logged) when the line is neither.
+    static func decode(_ line: String) -> TailRecord? {
+        let data = Data(line.utf8)
+        let decoder = JSONDecoder()
+        do {
+            return .event(try decoder.decode(JournalEvent.self, from: data))
+        } catch {
+            // Tried second: a truncation error has no `seq`, so it never decodes as an event.
+            if let trunc = try? decoder.decode(EventsTruncationError.self, from: data),
+               trunc.code == "events_journal_truncated" {
+                return .truncated(trunc)
+            }
+            BTLog.log("failed to decode tail line as JournalEvent or truncation error (\(error)), raw line: \(line.prefix(300))", category: "events")
+            return nil
+        }
+    }
+}
+
 // MARK: - Process registry
 
 /// App-wide record of every live `bd events tail` process, so they can all be
@@ -127,7 +150,7 @@ final class BeadsEventsWatcher: ObservableObject {
     @Published var toastMessage: String? = nil
 
     private var process: Process?
-    /// Consumes the current process's stdout lines on the main actor, in order.
+    /// Consumes the current process's decoded stdout records on the main actor, in order.
     private var lineConsumer: Task<Void, Never>?
     private var stderrBuffer = Data()
     private var workingDirectory: String = ""
@@ -159,6 +182,28 @@ final class BeadsEventsWatcher: ObservableObject {
         var dict = (UserDefaults.standard.dictionary(forKey: checkpointsKey) as? [String: Int]) ?? [:]
         dict[path] = seq
         UserDefaults.standard.set(dict, forKey: checkpointsKey)
+    }
+
+    /// The newest seq received but not yet saved. Saving rewrites the whole UserDefaults
+    /// dictionary (~1.3 ms), so a replay of thousands of events must not save one by one.
+    /// If the app quits before a save, those events are replayed and skipped as older than
+    /// the store's baseline.
+    private var unsavedCheckpoint: (seq: Int, path: String)?
+    private static let checkpointSaveDelay: TimeInterval = 0.5
+
+    private func scheduleCheckpoint(_ seq: Int) {
+        let alreadyScheduled = unsavedCheckpoint != nil
+        unsavedCheckpoint = (seq, workingDirectory)
+        guard !alreadyScheduled else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.checkpointSaveDelay) { [weak self] in
+            self?.saveCheckpoint()
+        }
+    }
+
+    private func saveCheckpoint() {
+        guard let (seq, path) = unsavedCheckpoint else { return }
+        unsavedCheckpoint = nil
+        Self.setCheckpoint(seq, for: path)
     }
 
     // MARK: Lifecycle
@@ -253,6 +298,7 @@ final class BeadsEventsWatcher: ObservableObject {
     }
 
     private func terminateProcess() {
+        saveCheckpoint()
         (process?.standardOutput as? Pipe)?.fileHandleForReading.readabilityHandler = nil
         (process?.standardError as? Pipe)?.fileHandleForReading.readabilityHandler = nil
         process?.terminationHandler = nil
@@ -273,7 +319,8 @@ final class BeadsEventsWatcher: ObservableObject {
         let dir = workingDirectory
         // With no stored checkpoint we start from --since 0 and replay the journal (there's
         // no cheap "current head" query). WorkspaceStore skips replayed events older than
-        // its baseline, so the replay costs decode time only.
+        // its baseline, and decoding happens off the main actor, so a long replay
+        // doesn't stall the app.
         let since = Self.checkpoint(for: dir) ?? 0
         BTLog.log("[\(instanceID)] beginTailing dir=\(dir) since=\(since)", category: "events")
         spawnTailProcess(since: since)
@@ -301,23 +348,28 @@ final class BeadsEventsWatcher: ObservableObject {
         // Stream stdout incrementally (unlike other BeadsRunner calls which wait for
         // full completion) since --follow never terminates on its own.
         //
-        // Lines are split here, on the handle's own serial callback thread, and passed
-        // through an AsyncStream to a single main-actor consumer, which keeps them in
-        // order. (Hopping each chunk to the main actor with its own `Task` does not
-        // guarantee order: chunks were reassembled out of order, producing undecodable
-        // half-records — harmless while events were only refresh signals, but the store
-        // now applies each event's payload.)
-        let (lines, continuation) = AsyncStream<String>.makeStream()
+        // Lines are split and decoded here, on the handle's own serial callback thread (a
+        // first launch can replay up to 100k events), and passed a chunk at a time through
+        // an AsyncStream to a single main-actor consumer, which keeps them in order.
+        // (Hopping each chunk to the main actor with its own `Task` does not guarantee
+        // order: chunks were reassembled out of order, producing undecodable half-records -
+        // harmless while events were only refresh signals, but the store now applies each
+        // event's payload.)
+        let (batches, continuation) = AsyncStream<[TailRecord]>.makeStream()
         let splitter = LineSplitter()
         outPipe.fileHandleForReading.readabilityHandler = { handle in
             let chunk = handle.availableData
             guard !chunk.isEmpty else { continuation.finish(); return }
-            for line in splitter.append(chunk) { continuation.yield(line) }
+            let records = splitter.append(chunk).compactMap(TailRecord.decode)
+            if !records.isEmpty { continuation.yield(records) }
         }
         lineConsumer = Task { @MainActor [weak self] in
-            for await line in lines {
-                guard let self, !Task.isCancelled else { break }
-                self.handleLine(line)
+            for await batch in batches {
+                for record in batch {
+                    // Checked per record: a truncation error cancels this task mid-batch.
+                    guard let self, !Task.isCancelled else { return }
+                    self.handle(record)
+                }
             }
         }
         // Accumulate stderr (previously drained/discarded) so we can log it if the
@@ -352,25 +404,14 @@ final class BeadsEventsWatcher: ObservableObject {
         }
     }
 
-    private func handleLine(_ line: String) {
-        let data = Data(line.utf8)
-
-        // Truncation error takes priority — distinctive "code" field.
-        if let trunc = try? JSONDecoder().decode(EventsTruncationError.self, from: data),
-           trunc.code == "events_journal_truncated" {
+    private func handle(_ record: TailRecord) {
+        switch record {
+        case .event(let event):
+            scheduleCheckpoint(event.seq)
+            onEvent?(event)
+        case .truncated(let trunc):
             handleTruncation(trunc)
-            return
         }
-
-        let event: JournalEvent
-        do {
-            event = try JSONDecoder().decode(JournalEvent.self, from: data)
-        } catch {
-            BTLog.log("handleLine: failed to decode as JournalEvent or truncation error (\(error)), raw line: \(line.prefix(300))", category: "events")
-            return
-        }
-        Self.setCheckpoint(event.seq, for: workingDirectory)
-        onEvent?(event)
     }
 
     private func handleTruncation(_ trunc: EventsTruncationError) {
