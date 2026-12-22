@@ -33,7 +33,7 @@ Out of scope: changing the `bd` CLI itself, non-macOS platforms, and backend/ser
 
 ```bash
 make          # native-arch BeadsTracker.app; must exit 0 after any Swift change
-make run      # build and open the app (needs to run outside the sandbox)
+make run      # build, sign and open the app (needs to run outside the sandbox)
 make test     # compile and run tests/*.swift; must exit 0 after any Swift change
 make universal
 ```

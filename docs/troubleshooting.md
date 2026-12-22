@@ -16,6 +16,16 @@ echo $(brew --prefix)/bin | sudo tee /etc/paths.d/homebrew
 Then quit and reopen Beads Tracker. If `bd` still isn't found, the app's error message shows the
 exact command for your Mac (Apple Silicon and Intel Macs keep Homebrew in different places).
 
+## Dolt server unreachable: no route to host
+
+If your issues are on a Dolt server on another computer in your network, macOS must allow Beads
+Tracker to use the local network. When it doesn't, the app shows `no route to host` while `bd`
+works in Terminal. Turn on **Beads Tracker** in System Settings > Privacy & Security > Local
+Network, then quit and reopen the app.
+
+If you built the app yourself, open it with `make run`, which signs it: macOS can't reliably
+recognise an unsigned build, even with the setting on.
+
 ## The list says Manual instead of Live
 
 **Manual** means the app couldn't follow the repository's events journal, so changes made

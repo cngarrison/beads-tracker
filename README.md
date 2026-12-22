@@ -68,7 +68,7 @@ git clone https://github.com/cngarrison/beads-tracker.git
 cd beads-tracker
 
 make          # compiles the .swift files → BeadsTracker.app
-make run      # compiles + opens the app
+make run      # compiles, signs + opens the app
 make clean    # removes BeadsTracker.app
 ```
 

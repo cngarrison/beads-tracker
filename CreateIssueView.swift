@@ -543,7 +543,7 @@ struct CreateIssueView: View {
     private func errorBanner(message: String) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-            Text(message).fixedSize(horizontal: false, vertical: true)
+            Text(message).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             Spacer()
             Button("Dismiss") { errorMessage = nil }
                 .buttonStyle(.bordered).controlSize(.small)

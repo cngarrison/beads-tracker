@@ -4,7 +4,7 @@
 # Usage:
 #   make             — build native-arch BeadsTracker.app (fast, for local dev)
 #   make universal   — build universal binary (arm64 + x86_64) via lipo
-#   make run         — build and open the app
+#   make run         — build, sign and open the app
 #   make test        — compile the app sources with tests/*.swift and run the tests
 #   make icon        — convert BeadsTracker*.svg → BeadsTracker.icns and .png (requires: brew install librsvg)
 #   make clean       — remove the built app, test program and icon scratch files
@@ -117,7 +117,9 @@ universal:
 	@echo "✅  Built universal $(BUNDLE)  —  run with: make run"
 	@echo "    $(lipo -archs \"$(BINARY)\")"
 
+# Signed, or macOS may not let bd reach a Dolt server on another computer: scripts/sign-local.sh
 run: $(BUNDLE)
+	@./scripts/sign-local.sh "$(BUNDLE)"
 	open "$(BUNDLE)"
 
 # ───────────────────────────────────────────────────────────────────────────
