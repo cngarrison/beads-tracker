@@ -167,6 +167,24 @@ struct IssueFormContent: View {
     @Binding var fields: IssueFormFields
     var showDependencies: Bool = true   // Create only: Parent and Dependencies (set with the issue)
     var showNotes: Bool = true          // the edit sheet shows Notes in its own section
+    /// Types from `bd types` (see BeadsRunner.availableTypes); the Type picker lists these
+    /// beyond the built-in ones, so custom types can be chosen.
+    var availableTypes: [String] = []
+
+    private var typeChoices: [String] {
+        var names = IssueType.allCases.map(\.rawValue)
+        for t in availableTypes + [fields.customType] where !t.isEmpty && !names.contains(t) { names.append(t) }
+        return names
+    }
+
+    private var typeSelection: Binding<String> {
+        Binding(
+            get: { fields.typeName },
+            set: { name in
+                if let known = IssueType(rawValue: name) { fields.issueType = known; fields.customType = "" }
+                else { fields.customType = name }
+            })
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -181,8 +199,8 @@ struct IssueFormContent: View {
             }
             HStack(alignment: .top, spacing: 20) {
                 formField("Type") {
-                    Picker("", selection: $fields.issueType) {
-                        ForEach(IssueType.allCases) { t in Text(t.label).tag(t) }
+                    Picker("", selection: typeSelection) {
+                        ForEach(typeChoices, id: \.self) { Text($0.capitalized).tag($0) }
                     }.labelsHidden().frame(maxWidth: .infinity)
                 }
                 formField("Priority") {
@@ -260,6 +278,7 @@ struct CreateIssueView: View {
     @State private var filledByClaude  = false
     @State private var duplicates: [DuplicateCandidate] = []
     @State private var droppedIDs: [String] = []
+    @State private var availableTypes: [String] = []
 
     private var canSubmit: Bool {
         !draftManager.fields.title.trimmingCharacters(in: .whitespaces).isEmpty
@@ -314,7 +333,7 @@ struct CreateIssueView: View {
             } else {
                 if filledByClaude { filledBanner }
                 if !duplicates.isEmpty { duplicatesBanner }
-                ScrollView { IssueFormContent(fields: $draftManager.fields).padding() }
+                ScrollView { IssueFormContent(fields: $draftManager.fields, availableTypes: availableTypes).padding() }
                 Divider()
                 bottomBar
             }
@@ -327,6 +346,10 @@ struct CreateIssueView: View {
             }
         }
         .onDisappear { proposeTask?.cancel() }
+        .task(id: workingDirectory) {
+            let dir = workingDirectory
+            availableTypes = await Task.detached { BeadsRunner.availableTypes(workingDirectory: dir) }.value
+        }
     }
 
     // MARK: Describe mode
@@ -575,7 +598,7 @@ struct CreateIssueView: View {
             do {
                 let id = try BeadsRunner.create(
                     title: snap.title, description: snap.description,
-                    type: snap.issueType, priority: snap.priority,
+                    type: snap.issueType, customType: snap.customType, priority: snap.priority,
                     assignee: snap.assignee, labels: snap.labels,
                     externalRef: snap.externalRef, designNotes: snap.designNotes,
                     acceptanceCriteria: snap.acceptanceCriteria,

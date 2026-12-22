@@ -216,6 +216,9 @@ struct IssueFormFields: Codable {
     var title              = ""
     var description        = ""
     var issueType: IssueType = .task
+    /// A type `IssueType` doesn't list (custom, or core ones like decision or spike); when set it
+    /// is the issue's type and `issueType` is ignored.
+    var customType         = ""
     var priority: Priority   = .p2
     var assignee           = ""
     var labels             = ""
@@ -243,6 +246,7 @@ struct IssueFormFields: Codable {
         title              = str(.title)
         description        = str(.description)
         issueType          = (try? c.decodeIfPresent(IssueType.self, forKey: .issueType)) ?? .task
+        customType         = str(.customType)
         priority           = (try? c.decodeIfPresent(Priority.self, forKey: .priority)) ?? .p2
         assignee           = str(.assignee)
         labels             = str(.labels)
@@ -255,6 +259,9 @@ struct IssueFormFields: Codable {
         freeformText       = str(.freeformText)
     }
 
+    /// The `--type` value to send to bd.
+    var typeName: String { customType.isEmpty ? issueType.rawValue : customType }
+
     static func from(_ detail: BeadsIssueDetail) -> IssueFormFields {
         var f = IssueFormFields()
         f.title              = detail.title
@@ -264,7 +271,9 @@ struct IssueFormFields: Codable {
         f.assignee           = detail.assignee ?? detail.owner ?? ""  // prefer display name
         f.labels             = detail.labels?.joined(separator: ", ") ?? ""
         f.notes              = detail.notes ?? ""
-        if let t = detail.issueType, let it = IssueType(rawValue: t) { f.issueType = it }
+        if let t = detail.issueType {
+            if let it = IssueType(rawValue: t) { f.issueType = it } else { f.customType = t }
+        }
         if let p = Priority(rawValue: String(detail.priority))        { f.priority  = p }
         return f
     }

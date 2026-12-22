@@ -2549,6 +2549,7 @@ struct IssueEditSheet: View {
     @State private var deferDate: Date? = nil
     @State private var originalDue: String? = nil
     @State private var originalDefer: String? = nil
+    @State private var availableTypes: [String] = []
 
     private var canSave: Bool {
         !fields.title.trimmingCharacters(in: .whitespaces).isEmpty && !isSaving
@@ -2584,7 +2585,8 @@ struct IssueEditSheet: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        IssueFormContent(fields: $fields, showDependencies: false, showNotes: false).padding()
+                        IssueFormContent(fields: $fields, showDependencies: false, showNotes: false,
+                                         availableTypes: availableTypes).padding()
 
                         Divider()
                         
@@ -2790,6 +2792,10 @@ struct IssueEditSheet: View {
         }
         .frame(width: max(520, preferredWidth - 80), height: max(540, preferredHeight - 100))
         .task { await loadDetail() }
+        .task {
+            let dir = workingDirectory
+            availableTypes = await Task.detached { BeadsRunner.availableTypes(workingDirectory: dir) }.value
+        }
         .alert("Unsaved Comment", isPresented: $showDraftCommentAlert) {
             Button("Add Comment & Save") {
                 Task {

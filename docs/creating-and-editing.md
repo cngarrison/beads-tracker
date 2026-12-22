@@ -52,7 +52,7 @@ The form mirrors `bd create-form`:
 |---|---|---|
 | Title | `--title` | Required |
 | Description | `--description` | Multi-line |
-| Type | `--type` | task, bug, feature, epic or chore |
+| Type | `--type` | task, bug, feature, epic or chore, plus any other type `bd types` lists for the repository (such as decision, spike or a custom type) |
 | Priority | `--priority` | P0 (critical) to P4 (backlog); P2 by default |
 | Assignee | `--assignee` | Username or email |
 | Labels | `--labels` | Comma-separated |

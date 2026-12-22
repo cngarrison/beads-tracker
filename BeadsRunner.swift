@@ -10,7 +10,7 @@ enum BeadsRunner {
     // MARK: Create
 
     static func create(
-        title: String, description: String, type: IssueType, priority: Priority,
+        title: String, description: String, type: IssueType, customType: String = "", priority: Priority,
         assignee: String, labels: String, externalRef: String,
         designNotes: String, acceptanceCriteria: String, dependencies: String,
         notes: String = "", parent: String = "",
@@ -18,7 +18,7 @@ enum BeadsRunner {
     ) throws -> String {
         var args = ["bd", "create"]
         args += ["--title", title]
-        args += ["--type", type.rawValue]
+        args += ["--type", customType.isEmpty ? type.rawValue : customType]
         args += ["--priority", priority.rawValue]
         if !description.isEmpty        { args += ["--description", description] }
         if !assignee.isEmpty           { args += ["--assignee", assignee] }
@@ -46,6 +46,20 @@ enum BeadsRunner {
             return String(combined[r])
         }
         return "(created)"
+    }
+
+    // MARK: Issue types
+
+    /// The types `bd create --type` accepts in this workspace: the core types plus any custom
+    /// ones (`types.custom`, from `bd config` or `.beads/config.yaml`), as `bd types --json`
+    /// reports them. System types (message, gate, ...) are left out. Empty if bd fails.
+    static func availableTypes(workingDirectory: String) -> [String] {
+        guard let (stdout, _, status) = try? run(["bd", "types", "--json"], in: workingDirectory), status == 0,
+              let data = try? unwrapJSONEnvelope(Data(stdout.utf8)),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
+        let core = (obj["core_types"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
+        let custom = obj["custom_types"] as? [String] ?? []
+        return core + custom.filter { !core.contains($0) }
     }
 
     // MARK: List
@@ -158,7 +172,7 @@ enum BeadsRunner {
         // Title is always passed (required field)
         args += ["--title", fields.title]
         // Type and priority are always sent (pickers always have a value)
-        args += ["--type", fields.issueType.rawValue]
+        args += ["--type", fields.typeName]
         args += ["--priority", fields.priority.rawValue]
 
         // Helper: pass a flag when the field is non-empty (set/update) OR was originally
