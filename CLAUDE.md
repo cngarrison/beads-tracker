@@ -19,6 +19,7 @@ no database or API layer of its own. The project tracks its own development in `
   `FreeformCreate.swift` (create sheet's Describe mode: Claude proposes the form's fields),
   `FreeformUpdate.swift` (detail card's Describe changes: proposed changes as a checklist),
   `BTLog.swift`
+- **Tests:** `tests/` (run by `make test`; `TestRunner.swift` holds the entry point and helpers)
 - **Build/config:** `Makefile`, `Info.plist`, `BeadsTracker.entitlements`, `.github/` (release
   workflow), `scripts/release-version.sh`, `scripts/release-notes.sh`, `.githooks/`
 - **Docs:** `README.md` (overview, install, links), `docs/` (user guide: how to use the app; keep
@@ -33,6 +34,7 @@ Out of scope: changing the `bd` CLI itself, non-macOS platforms, and backend/ser
 ```bash
 make          # native-arch BeadsTracker.app; must exit 0 after any Swift change
 make run      # build and open the app (needs to run outside the sandbox)
+make test     # compile and run tests/*.swift; must exit 0 after any Swift change
 make universal
 ```
 
@@ -149,7 +151,7 @@ doc explains running `bd` from a worktree.
 ## Finishing a Piece of Work
 
 1. File `bd` issues for remaining or discovered follow-up work.
-2. If Swift code changed, run `make` (exit 0), and `make test` once it exists. Basic tests are enough
+2. If Swift code changed, run `make test` and `make` (both exit 0). Basic tests are enough
    ("Testing" in `dev-docs/agent-workflow.md`).
 3. Update issue status: close finished work; add notes to in-progress issues, including anything
    not verified (e.g. not checked in the running app).

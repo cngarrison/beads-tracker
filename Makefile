@@ -5,8 +5,9 @@
 #   make             — build native-arch BeadsTracker.app (fast, for local dev)
 #   make universal   — build universal binary (arm64 + x86_64) via lipo
 #   make run         — build and open the app
+#   make test        — compile the app sources with tests/*.swift and run the tests
 #   make icon        — convert BeadsTracker*.svg → BeadsTracker.icns and .png (requires: brew install librsvg)
-#   make clean       — remove the built app and icon scratch files
+#   make clean       — remove the built app, test program and icon scratch files
 #   make setup       — one-time repo setup (git hooks, bd bootstrap)
 
 APP_NAME  := BeadsTracker
@@ -16,13 +17,14 @@ PLIST_DST := $(BUNDLE)/Contents/Info.plist
 RES_DIR   := $(BUNDLE)/Contents/Resources
 ICONSET   := $(APP_NAME).iconset
 ICNS      := $(APP_NAME).icns
+TEST_BIN  := $(APP_NAME)Tests
 
 # Detect host architecture (arm64 on Apple Silicon, x86_64 on Intel)
 ARCH   := $(shell uname -m)
 TARGET := $(ARCH)-apple-macos13.0
 SDK    := $(shell xcrun --sdk macosx --show-sdk-path)
 
-.PHONY: all universal run icon clean setup
+.PHONY: all universal run test icon clean setup
 
 all: $(BUNDLE)
 	@echo ""
@@ -118,6 +120,23 @@ universal:
 run: $(BUNDLE)
 	open "$(BUNDLE)"
 
+# ───────────────────────────────────────────────────────────────────────────
+# Tests: the app sources plus tests/*.swift, built into a separate program.
+# Always recompiled, so a rerun never uses an out-of-date test program.
+# TESTING leaves out the app's @main; tests/TestRunner.swift has its own.
+# ───────────────────────────────────────────────────────────────────────────
+test:
+	@echo "→ Compiling $(TEST_BIN) for $(TARGET)…"
+	@rm -f "$(TEST_BIN)"
+	swiftc \
+		-parse-as-library \
+		-sdk "$(SDK)" \
+		-target $(TARGET) \
+		-D TESTING \
+		-o "$(TEST_BIN)" \
+		*.swift tests/*.swift
+	@./$(TEST_BIN)
+
 clean:
-	@rm -rf "$(BUNDLE)" $(ICONSET) _icon_1024.png
+	@rm -rf "$(BUNDLE)" "$(TEST_BIN)" $(ICONSET) _icon_1024.png
 	@echo "✔  Cleaned."

@@ -97,6 +97,7 @@ Key resources:
   `ReviewTools.swift` (detail-panel "Needs you" review, replies appended to Notes, optional Claude Haiku),
   `FreeformCreate.swift` (create sheet's Describe mode: Claude proposes the form's fields),
   `FreeformUpdate.swift` (detail card's Describe changes: proposed changes as a checklist)
+- **Tests:** `tests/` (run by `make test`; `TestRunner.swift` holds the entry point and helpers)
 - **Build/config:** `Makefile`, `Info.plist`, `BeadsTracker.entitlements`, `.github/` (release
   workflow), `scripts/` (release-version.sh, release-notes.sh: GitHub release notes built from
   the commit messages since the previous tag, so commits should use `feat:`/`fix:`/`perf:`/`ci:`/
@@ -119,7 +120,7 @@ Key resources:
   for full-file rewrites (rare given file sizes — prefer targeted edits).
 - **Exploring `bd` CLI behavior or schema:** use `execute` with `bd` subcommands (e.g. `bd show
   <id> --json`, `bd list --json`) to verify actual output before relying on remembered schema.
-- **Verifying builds:** use `execute` with `make` after Swift changes.
+- **Verifying builds:** use `execute` with `make test` and `make` after Swift changes.
 - **Large/multi-file changes:** prefer `delegate_tasks` for self-contained feature implementations
   spanning several files, keeping the main conversation focused on review/coordination.
 - **Memory:** consult `beads-ui/project-context.md` (project-scope memory) at the start of any
@@ -129,7 +130,8 @@ Key resources:
 
 ## Quality Standards
 
-- Every Swift change must build cleanly (`make` exit 0) before being considered done.
+- Every Swift change must build cleanly (`make` exit 0) and pass `make test` before being considered
+  done.
 - Non-trivial work should correspond to a `bd` issue (create if one doesn't exist, `--claim` when
   starting, `close` when done).
 - Follow existing code patterns already established in the file being edited (e.g. file-scope
@@ -152,7 +154,7 @@ Key resources:
 1. Check `bd ready` / relevant `bd show <id>` at session start if resuming tracked work.
 2. Check `beads-ui/project-context.md` memory for recent history and any pending git-commit
    reminders from prior sessions.
-3. Implement change(s), verify with `make`.
+3. Implement change(s), verify with `make test` and `make`.
 4. Update `project-context.md` memory with what changed and why (keep it as one running log,
    trimming/consolidating older entries if it grows unwieldy).
 5. Close/update `bd` issues to reflect current status.

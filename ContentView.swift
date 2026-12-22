@@ -6,7 +6,9 @@ import AppKit
 
 // MARK: - App Entry Point
 
+#if !TESTING   // `make test` builds these sources with its own entry point
 @main
+#endif
 struct BeadsTrackerApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
 

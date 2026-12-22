@@ -67,11 +67,8 @@ Keep it basic: a few simple tests of the logic a change touches, not full covera
 - **Worth a test:** logic with a checkable answer and no window, such as parsing, matching,
   filtering and sorting, and a bug that is easy to reproduce that way. Everything seen in the window
   goes on the `To check in the app:` list. Don't restructure code only to make it testable.
-- **With `make test`** (once bt-t27 adds it; check the `Makefile` for a `test` target): add the
-  tests in the same branch and run them all.
-- **Until then,** tests are optional. For risky logic, a small scratch program in `$TMPDIR` is
-  enough: compile copies of the sources, with `@main` removed from `ContentView.swift`, together
-  with a file that has its own `@main` and prints the checks.
+- Add the tests in the same branch and run them all with `make test`. "Tests" in `CONTRIBUTING.md`
+  says how to write one.
 - Never use real beads or live Claude requests in a test, and report what actually ran.
 
 ## Claiming

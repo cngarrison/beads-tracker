@@ -25,7 +25,7 @@ Please keep it that way: add to the existing files where a change fits, and open
 ### With code
 - Pick an issue from `bd ready` (or an item from [ROADMAP.md](ROADMAP.md))
 - Claim it with `bd update <id> --claim` if you’re working from this repo
-- Write the Swift, rebuild with `make`, test manually, send a PR
+- Write the Swift, rebuild with `make`, run `make test`, try it in the app, send a PR
 
 ---
 
@@ -79,6 +79,9 @@ make
 # Build and open the app
 make run
 
+# Run the tests
+make test
+
 # Universal binary (arm64 + x86_64), as built by the release workflow
 make universal
 
@@ -96,6 +99,22 @@ No Xcode project, no Swift Package Manager, no dependencies beyond the Xcode Com
 ```bash
 xcode-select --install   # if you don’t have them already
 ```
+
+### Tests
+
+`make test` compiles the app’s sources together with `tests/*.swift` into a separate program, `BeadsTrackerTests`, and runs it. It names each test, lists the ones that failed, and exits non-zero if a test fails or the build does. None of it goes into the app, and it doesn’t need `bd`, Claude or a window.
+
+To add a test, put it in the `tests/` file named after the source file it covers:
+
+```swift
+test("ReviewTools: question labels are recognised") {
+    check(itemLabel("(3) Which option?"), "(3)")   // actual, expected
+}
+```
+
+For a source file without one yet, add `tests/<Source>Tests.swift` with a function like `reviewToolsTests()`, and call it from `main()` in `tests/TestRunner.swift`; tests that aren’t called from there don’t run. A few simple cases are enough: parsing, matching, filtering and other logic with a checkable answer. Tests can’t reach `private` code; test it through what calls it rather than restructuring it.
+
+For code that has to be awaited, use `await asyncTest(…)` in an `async` function, and `waitUntil` rather than sleeping for a fixed time. `TestIsolation` in `tests/TestRunner.swift` replaces the home folder, the app’s settings, the folders commands are found in and the network for the whole run, so a test can’t touch the real ones: put a fake `bd` in `TestIsolation.bin`, and set `NetworkStub.respond` to answer a request. The Keychain isn’t replaced, so don’t call code that reads the API key; pass a made-up one.
 
 ### Debug logging
 
@@ -124,7 +143,9 @@ BTLog.swift                ── File-based diagnostic logger
 
 Info.plist                 ── App bundle metadata, including the version (set by the release script)
 BeadsTracker.entitlements  ── Entitlements used when signing releases
-Makefile                   ── Build system + icon pipeline
+Makefile                   ── Build system, tests + icon pipeline
+tests/                     ── Tests run by `make test`; TestRunner.swift is the entry point
+                              and holds the helpers and `TestIsolation`
 BeadsTracker.svg           ── App icon source, 64 px and up (edit to change the icon)
 BeadsTracker-small.svg     ── App icon source for 16 and 32 px; keep it in step with the main one
 .githooks/                 ── post-merge / pre-push hooks that sync the issue database;
@@ -181,7 +202,7 @@ There aren’t many rules, but please follow these:
 
 1. Fork the repo and create a branch: `git checkout -b my-feature`
 2. Make your changes
-3. Confirm `make` succeeds with no errors
+3. Confirm `make` succeeds with no errors and `make test` passes
 4. Test the feature manually with a real beads repository
 5. Close the related `bd` issue (and update `ROADMAP.md` if the item is listed there)
 6. Open a pull request with a brief description of what you changed and why
