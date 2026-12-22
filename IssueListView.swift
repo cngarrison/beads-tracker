@@ -83,11 +83,23 @@ struct IssueListView: View {
     // Selection state: @State intermediary synced with @SceneStorage
     // (needed because List selection binding requires the state to be applied AFTER rows render)
     @State private var selectedIDs: Set<String> = []
-    @State private var selectedStatuses:  Set<String> = ["open"]
-    @State private var selectedPriorities: Set<String> = ["0", "1", "2", "3", "4"]
-    @State private var selectedTypes:      Set<String> = ["bug", "feature", "task", "epic", "chore", "decision"]
-    @State private var titleSearch: String = ""
-    @State private var searchScope: SearchScope = .title
+    // Filters and search are kept per window across launches (SceneStorage), so e.g. an ID
+    // search for the issues being worked on survives a restart. Sets are stored as JSON.
+    @SceneStorage("filterStatusesJSON")   private var selectedStatusesJSON: String = "[\"open\"]"
+    @SceneStorage("filterPrioritiesJSON") private var selectedPrioritiesJSON: String = "[\"0\",\"1\",\"2\",\"3\",\"4\"]"
+    /// Types hidden by the Type menu (not the ones shown, so a type that appears later shows).
+    @SceneStorage("filterExcludedTypesJSON") private var excludedTypesJSON: String = "[]"
+    @SceneStorage("filterLabelsJSON")     private var selectedLabelsJSON: String = "[]"
+    @SceneStorage("titleSearch")          private var titleSearch: String = ""
+    private var selectedStatuses: Set<String> { decodeIDSet(selectedStatusesJSON) }
+    private var selectedPriorities: Set<String> { decodeIDSet(selectedPrioritiesJSON) }
+    private var excludedTypes: Set<String> { decodeIDSet(excludedTypesJSON) }
+    private var selectedLabels: Set<String> { decodeIDSet(selectedLabelsJSON) }
+    /// Labels and types present in the workspace (and the types `bd types` lists), for the menus.
+    @State private var knownLabels: [String] = []
+    @State private var knownTypes: [String] = []
+    @State private var bdTypes: [String] = []
+    @SceneStorage("searchScope") private var searchScope: SearchScope = .title
     @SceneStorage("issueSort") private var issueSort: IssueSort = .priority
     @FocusState private var searchFocused: Bool
     // Detail panel review bar: find-in-details term and "Needs you" mode
@@ -113,22 +125,39 @@ struct IssueListView: View {
         searchScope == .id && !titleSearch.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
-    private func passesLocalFilters(_ issue: BeadsIssue) -> Bool {
+    /// The menu filters, decoded once per filtering pass rather than once per issue.
+    private struct FilterSets {
+        let statuses: Set<String>
+        let priorities: Set<String>
+        let excludedTypes: Set<String>
+        let labels: Set<String>
+        let ignoring: Bool
+    }
+
+    private func currentFilterSets() -> FilterSets {
+        FilterSets(statuses: selectedStatuses, priorities: selectedPriorities,
+                   excludedTypes: excludedTypes, labels: selectedLabels,
+                   ignoring: isIDSearchIgnoringFilters)
+    }
+
+    private func passesLocalFilters(_ issue: BeadsIssue, _ f: FilterSets) -> Bool {
         // Mirrors `bd list --all` when every status (or none) is selected: unlisted
         // statuses show too.
         let allStatuses: Set<String> = ["open", "in_progress", "blocked", "deferred", "closed"]
-        if !isIDSearchIgnoringFilters, !selectedStatuses.isEmpty, selectedStatuses != allStatuses,
-           !selectedStatuses.contains(issue.status) { return false }
+        if !f.ignoring, !f.statuses.isEmpty, f.statuses != allStatuses,
+           !f.statuses.contains(issue.status) { return false }
 
         let allPriorities: Set<String> = ["0", "1", "2", "3", "4"]
-        if !isIDSearchIgnoringFilters, !selectedPriorities.isEmpty, selectedPriorities != allPriorities,
-           !selectedPriorities.contains(String(issue.priority)) { return false }
+        if !f.ignoring, !f.priorities.isEmpty, f.priorities != allPriorities,
+           !f.priorities.contains(String(issue.priority)) { return false }
 
-        // Same semantics as the former --exclude-type: hide only the unselected menu
-        // types, so types not in the menu (or no type) always show.
-        let allMenuTypes: Set<String> = ["bug", "feature", "task", "epic", "chore", "decision"]
-        if !isIDSearchIgnoringFilters, !selectedTypes.isEmpty, selectedTypes != allMenuTypes,
-           let type = issue.issueType, allMenuTypes.subtracting(selectedTypes).contains(type) { return false }
+        // Hide only the types the menu has unticked; an issue with no type always shows.
+        if !f.ignoring, !f.excludedTypes.isEmpty,
+           let type = issue.issueType, f.excludedTypes.contains(type) { return false }
+
+        // Any of the ticked labels (OR).
+        if !f.ignoring, !f.labels.isEmpty,
+           !(issue.labels ?? []).contains(where: { f.labels.contains($0) }) { return false }
 
         // `.id` is matched on the tree instead (clientSideSearchFilter) so matches keep
         // their ancestors.
@@ -286,10 +315,16 @@ struct IssueListView: View {
         }
         .onChange(of: workingDirectory) { newDir in workspace.attach(newDir) }
         .onChange(of: refreshTrigger) { _ in refreshAfterOwnChange() }
+        .task(id: workingDirectory) {
+            let dir = workingDirectory
+            bdTypes = await Task.detached { BeadsRunner.availableTypes(workingDirectory: dir) }.value
+            updateKnownTypes()
+        }
         .onChange(of: selectedStatuses)   { _ in applyLocalFilters(); scrollToTopTick += 1 }
         .onChange(of: searchScope)        { _ in applyLocalFilters(); scrollToTopTick += 1 }
         .onChange(of: selectedPriorities) { _ in applyLocalFilters(); scrollToTopTick += 1 }
-        .onChange(of: selectedTypes)      { _ in applyLocalFilters(); scrollToTopTick += 1 }
+        .onChange(of: excludedTypes)      { _ in applyLocalFilters(); scrollToTopTick += 1 }
+        .onChange(of: selectedLabels)     { _ in applyLocalFilters(); scrollToTopTick += 1 }
         .onChange(of: titleSearch)        { _ in applyLocalFilters(); scrollToTopTick += 1 }
         .onChange(of: issueSort)          { _ in applyLocalFilters(); scrollToTopTick += 1 }
         .onChange(of: selectedIDs) { newSelection in
@@ -724,9 +759,10 @@ struct IssueListView: View {
     private var filterBar: some View {
         HStack(spacing: 8) {
             // N.B. explicit frame height prevents Menu(borderlessButton) from expanding the bar
-            StatusFilterMenu(selectedStatuses: $selectedStatuses, isIgnored: isIDSearchIgnoringFilters)
-            PriorityFilterMenu(selectedPriorities: $selectedPriorities, isIgnored: isIDSearchIgnoringFilters)
-            TypeFilterMenu(selectedTypes: $selectedTypes, isIgnored: isIDSearchIgnoringFilters)
+            StatusFilterMenu(selectedStatuses: setBinding($selectedStatusesJSON), isIgnored: isIDSearchIgnoringFilters)
+            PriorityFilterMenu(selectedPriorities: setBinding($selectedPrioritiesJSON), isIgnored: isIDSearchIgnoringFilters)
+            TypeFilterMenu(excludedTypes: setBinding($excludedTypesJSON), types: menuTypes, isIgnored: isIDSearchIgnoringFilters)
+            LabelFilterMenu(selectedLabels: setBinding($selectedLabelsJSON), labels: menuLabels, isIgnored: isIDSearchIgnoringFilters)
             SortMenu(sort: $issueSort)
             Spacer()
             HStack(spacing: 0) {
@@ -784,6 +820,27 @@ struct IssueListView: View {
     }
 
     // MARK: - Helpers
+
+    private func setBinding(_ json: Binding<String>) -> Binding<Set<String>> {
+        Binding(get: { decodeIDSet(json.wrappedValue) },
+                set: { json.wrappedValue = encodeIDSet($0) })
+    }
+
+    /// The Type menu's entries: the usual types, the ones `bd types` lists, and any an issue has.
+    private var menuTypes: [String] { knownTypes }
+
+    /// The Label menu's entries: labels on issues, plus ticked ones no issue has now.
+    private var menuLabels: [String] {
+        knownLabels + selectedLabels.subtracting(knownLabels).sorted()
+    }
+
+    private func updateKnownTypes(_ flat: [BeadsIssue]? = nil) {
+        var names = ["bug", "feature", "task", "epic", "chore", "decision"]
+        for t in bdTypes where !names.contains(t) { names.append(t) }
+        let used = Set((flat ?? workspace.issues).compactMap(\.issueType))
+        for t in used.sorted() where !names.contains(t) { names.append(t) }
+        if names != knownTypes { knownTypes = names }
+    }
 
     /// Focuses a find field; if it already has focus (so setting it again does nothing), selects
     /// its whole text instead, as ⌘F does in other Mac apps.
@@ -1025,7 +1082,12 @@ struct IssueListView: View {
     /// value that's about to be published) and prunes persisted selection/expansion to the
     /// IDs still shown. Cheap (in-memory), so it runs on every filter edit and store update.
     private func applyLocalFilters(_ flat: [BeadsIssue]? = nil) {
-        var tree = BeadsRunner.buildTree(sortedForDisplay((flat ?? workspace.issues).filter(passesLocalFilters)))
+        let source = flat ?? workspace.issues
+        let labels = Array(Set(source.flatMap { $0.labels ?? [] })).sorted()
+        if labels != knownLabels { knownLabels = labels }
+        updateKnownTypes(source)
+        let filters = currentFilterSets()
+        var tree = BeadsRunner.buildTree(sortedForDisplay(source.filter { passesLocalFilters($0, filters) }))
 
         // Client-side filtering for `.id` scope matches on the tree so that matching
         // children keep their ancestors.
@@ -1093,7 +1155,7 @@ struct IssueListView: View {
     // MARK: - SceneStorage Helpers
     
     private func encodeIDSet(_ set: Set<String>) -> String {
-        guard let data = try? JSONEncoder().encode(Array(set)),
+        guard let data = try? JSONEncoder().encode(Array(set).sorted()),
               let json = String(data: data, encoding: .utf8) else {
             return "[]"
         }
@@ -1356,47 +1418,37 @@ private struct PriorityFilterMenu: View {
 // MARK: - Type Filter Menu
 
 private struct TypeFilterMenu: View {
-    @Binding var selectedTypes: Set<String>
+    /// Types hidden; empty shows every type.
+    @Binding var excludedTypes: Set<String>
+    let types: [String]
     /// See `filterIgnoredHelp`.
     var isIgnored = false
 
-    private let types: [(value: String, display: String)] = [
-        ("bug",      "Bug"),
-        ("feature",  "Feature"),
-        ("task",     "Task"),
-        ("epic",     "Epic"),
-        ("chore",    "Chore"),
-        ("decision", "Decision"),
-    ]
-    private var allSet: Set<String> { Set(types.map(\.value)) }
-
     private var label: String {
-        if isIgnored || selectedTypes.isEmpty || selectedTypes == allSet { return "Type" }
-        if selectedTypes.count == 1,
-           let name = types.first(where: { selectedTypes.contains($0.value) })?.display {
-            return name
-        }
-        return "\(selectedTypes.count) Types"
+        let shown = types.filter { !excludedTypes.contains($0) }
+        if isIgnored || excludedTypes.isEmpty { return "Type" }
+        if shown.count == 1 { return shown[0].capitalized }
+        return "\(shown.count) Types"
     }
 
     var body: some View {
         Menu {
             Toggle(isOn: Binding(
-                get: { selectedTypes.isEmpty || selectedTypes == allSet },
-                set: { on in if on { selectedTypes = allSet } }
+                get: { excludedTypes.isEmpty },
+                set: { on in if on { excludedTypes = [] } }
             )) {
                 Text("All Types")
             }
             Divider()
-            ForEach(types, id: \.value) { item in
+            ForEach(types, id: \.self) { name in
                 Toggle(isOn: Binding(
-                    get: { selectedTypes.contains(item.value) },
+                    get: { !excludedTypes.contains(name) },
                     set: { on in
-                        if on { selectedTypes.insert(item.value) }
-                        else  { selectedTypes.remove(item.value) }
+                        if on { excludedTypes.remove(name) }
+                        else  { excludedTypes.insert(name) }
                     }
                 )) {
-                    Text(item.display)
+                    Text(name.capitalized)
                 }
             }
         } label: {
@@ -1408,6 +1460,56 @@ private struct TypeFilterMenu: View {
         .controlSize(.regular)
         .opacity(isIgnored ? 0.5 : 1)
         .help(isIgnored ? filterIgnoredHelp : "")
+    }
+}
+
+// MARK: - Label Filter Menu
+
+/// Shows issues that have any of the ticked labels. The labels come from the issues loaded.
+private struct LabelFilterMenu: View {
+    @Binding var selectedLabels: Set<String>
+    let labels: [String]
+    /// See `filterIgnoredHelp`.
+    var isIgnored = false
+
+    private var label: String {
+        if isIgnored || selectedLabels.isEmpty { return "Label" }
+        if selectedLabels.count == 1, let one = selectedLabels.first { return one }
+        return "\(selectedLabels.count) Labels"
+    }
+
+    var body: some View {
+        Menu {
+            Toggle(isOn: Binding(
+                get: { selectedLabels.isEmpty },
+                set: { on in if on { selectedLabels = [] } }
+            )) {
+                Text("Any Label")
+            }
+            Divider()
+            if labels.isEmpty {
+                Text("No labels in use")
+            }
+            ForEach(labels, id: \.self) { name in
+                Toggle(isOn: Binding(
+                    get: { selectedLabels.contains(name) },
+                    set: { on in
+                        if on { selectedLabels.insert(name) }
+                        else  { selectedLabels.remove(name) }
+                    }
+                )) {
+                    Text(name)
+                }
+            }
+        } label: {
+            Label(label, systemImage: "number")
+                .font(.subheadline)
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .controlSize(.regular)
+        .opacity(isIgnored ? 0.5 : 1)
+        .help(isIgnored ? filterIgnoredHelp : "Show issues with any of the ticked labels")
     }
 }
 

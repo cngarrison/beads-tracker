@@ -322,7 +322,8 @@ final class WorkspaceStore: ObservableObject {
                           children: nil,
                           description: r.description,
                           notes: r.notes,
-                          createdAt: r.createdAt)
+                          createdAt: r.createdAt,
+                          labels: r.labels)
     }
 
     // MARK: Detail

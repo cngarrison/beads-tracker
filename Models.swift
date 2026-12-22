@@ -126,6 +126,7 @@ struct BeadsIssue: Identifiable, Equatable {
     var description: String? = nil  // for local Description search
     var notes: String? = nil        // for local Notes search
     var createdAt: String? = nil    // ISO8601, for the Created sort
+    var labels: [String]? = nil     // for the label filter
 
     var statusSymbol: String {
         switch status {

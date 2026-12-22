@@ -10,7 +10,10 @@ memory, without running `bd` each time.
 
 ## Filter and sort
 
-The menus above the list filter by **status**, **priority** and **type**. The sort menu orders
+The menus above the list filter by **status**, **priority**, **type** and **label**. The type
+menu lists the types `bd` accepts for the repository, including custom ones set with
+`types.custom`. The label menu lists the labels in use and shows issues with any of the labels
+you tick. The sort menu orders
 the list by:
 
 - **Priority**: highest first, then newest created (the order `bd list` uses)
@@ -29,6 +32,10 @@ Click the search field or press `⌘F`. The menu beside it picks what to search:
   case-insensitive, and the filters still apply.
 - **ID**: type one or more IDs separated by spaces or commas. Matching issues are shown
   whatever their status, priority or type; the filter menus dim while they are ignored.
+
+Each window remembers its filters, search scope and search text when you quit and reopen the
+app, so an ID search for the issues you are working on is still there next time. Clear the
+search field to see the full list again.
 
 ## Select issues
 
