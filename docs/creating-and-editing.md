@@ -145,7 +145,12 @@ This sends your request, the issue's fields and links, its description, design a
 criteria, the end of its notes, any open questions from its brief, and the same
 issue list as [describing a new issue](#describing-an-issue-in-your-own-words) to the Anthropic
 API, using the review settings. Each request is saved in `~/Library/Logs/BeadsTracker/briefs/`
-(files ending `-update.json`). The text you type is not kept as a draft if you quit.
+(files ending `-update.json`).
+
+The text you type is kept until you apply the changes or click **Cancel**: if you select another
+issue or quit, the panel is open again with your text when you come back to the issue. It is
+also kept if none of the changes could be made, or if your request couldn't be added to Notes.
+Claude's proposed changes are not kept; click **Propose Changes** again.
 
 ## Changing status
 

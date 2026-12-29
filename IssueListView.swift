@@ -1656,6 +1656,8 @@ struct IssueDetailCard: View {
     @State private var describingChanges = false
     /// The Needs-you item (`ReviewItem.id`) whose quick chat is open.
     @State private var askingAbout: String? = nil
+    /// Describe changes was opened by its button, rather than again for a kept request.
+    @State private var describeTakesFocus = false
     @AppStorage("replyInitials") private var storedInitials: String = ""
     @AppStorage("needsYouSource") private var needsYouSource: String = "rules"
     @ObservedObject private var ai = NeedsYouAI.shared
@@ -1750,6 +1752,7 @@ struct IssueDetailCard: View {
         let issueID = detail.id
         let d = detail
         isRecording = true
+        ai.setRecording(issueID, true)
         recordError = nil
         Task {
             // The updates go first, one bd command each; a failure doesn't stop the rest or the
@@ -1775,6 +1778,7 @@ struct IssueDetailCard: View {
                 failures.append(error.localizedDescription)
                 if !changes.isEmpty { onNotesAppended?() }   // still show the changes that were made
             }
+            ai.setRecording(issueID, false)
             recordError = failures.isEmpty ? nil : failures.joined(separator: "\n")
             isRecording = false
         }
@@ -1841,6 +1845,7 @@ struct IssueDetailCard: View {
                         .help("Add a signed, dated note to \(detail.id)")
                         Button {
                             describingChanges = true
+                            describeTakesFocus = true
                         } label: {
                             Image(systemName: "wand.and.stars")
                         }
@@ -1936,8 +1941,9 @@ struct IssueDetailCard: View {
 
             if describingChanges, let dir = workingDirectory {
                 FreeformUpdatePanel(detail: detail, workingDirectory: dir, initials: replyInitials(storedInitials),
+                                    takesFocus: describeTakesFocus,
                                     onApplied: { onNotesAppended?() },
-                                    onClose: { describingChanges = false })
+                                    onClose: { describingChanges = false; describeTakesFocus = false })
             }
 
             if needsYouMode {
@@ -2019,6 +2025,11 @@ struct IssueDetailCard: View {
         .textSelection(.enabled)
         .padding()
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onAppear {
+            if let dir = workingDirectory, !DescribeDrafts.text(workspace: dir, issueID: detail.id).isEmpty {
+                describingChanges = true
+            }
+        }
         .task(id: needsYouMode && usesAI ? ai.contentKey(for: detail) : "") {
             guard needsYouMode && usesAI else { return }
             ai.requestIfNeeded(detail, initials: replyInitials(storedInitials))
@@ -2120,7 +2131,7 @@ struct IssueDetailCard: View {
                                      answered: false,
                                      canReply: workingDirectory != nil,
                                      draft: Binding(get: { ai.draft(issueID, item.id) },
-                                                    set: { ai.setDraft($0, issueID, item.id) }),
+                                                    set: { ai.setDraft($0, issueID, item.id, workspace: workingDirectory ?? "") }),
                                      changes: optionChanges,
                                      onAsk: askAction(item))
                     quickChat(item)

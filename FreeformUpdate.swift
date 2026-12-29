@@ -463,6 +463,29 @@ enum FreeformUpdate {
     }
 }
 
+// MARK: - Request drafts
+
+/// Describe changes requests not yet applied, saved to UserDefaults as they are typed so they
+/// survive a quit; the panel is open again when the issue is next shown.
+enum DescribeDrafts {
+    private static let defaultsKey = "describeDrafts"
+
+    private static func key(_ workspace: String, _ issueID: String) -> String { workspace + "\u{1F}" + issueID }
+
+    static func text(workspace: String, issueID: String) -> String {
+        (UserDefaults.standard.dictionary(forKey: defaultsKey) as? [String: String])?[key(workspace, issueID)] ?? ""
+    }
+
+    /// Saves the text, or forgets it when blank.
+    static func save(_ text: String, workspace: String, issueID: String) {
+        var all = UserDefaults.standard.dictionary(forKey: defaultsKey) as? [String: String] ?? [:]
+        let isBlank = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        all[key(workspace, issueID)] = isBlank ? nil : text
+        if all.isEmpty { UserDefaults.standard.removeObject(forKey: defaultsKey) }
+        else { UserDefaults.standard.set(all, forKey: defaultsKey) }
+    }
+}
+
 // MARK: - View
 
 /// The detail card's "Describe changes" panel: a request, then Claude's proposed changes as a
@@ -471,6 +494,9 @@ struct FreeformUpdatePanel: View {
     let detail: BeadsIssueDetail
     let workingDirectory: String
     let initials: String
+    /// False when the panel is reopened for a kept request, so that selecting an issue doesn't
+    /// take the focus from the list.
+    let takesFocus: Bool
     let onApplied: () -> Void
     let onClose: () -> Void
 
@@ -484,6 +510,7 @@ struct FreeformUpdatePanel: View {
     @State private var error: String? = nil
     @State private var isApplying = false
     @State private var applied = false
+    @State private var edited = false   // Edit Request was clicked
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -502,7 +529,14 @@ struct FreeformUpdatePanel: View {
         }
         .padding(8)
         .background(RoundedRectangle(cornerRadius: 6).fill(Color.purple.opacity(0.06)))
+        .onAppear { if text.isEmpty { text = DescribeDrafts.text(workspace: workingDirectory, issueID: detail.id) } }
+        .onChange(of: text) { DescribeDrafts.save($0, workspace: workingDirectory, issueID: detail.id) }
         .onDisappear { proposeTask?.cancel() }
+    }
+
+    private func cancel() {
+        DescribeDrafts.save("", workspace: workingDirectory, issueID: detail.id)
+        onClose()
     }
 
     // MARK: Request
@@ -528,17 +562,20 @@ struct FreeformUpdatePanel: View {
                 if proposeTask != nil {
                     Button("Stop") { proposeTask?.cancel() }
                 } else {
-                    Button("Cancel", action: onClose).keyboardShortcut(.escape, modifiers: [])
+                    // Esc only while typing here: the panel can be open without having been asked for.
+                    Button("Cancel", action: cancel)
+                        .keyboardShortcut(focused ? KeyboardShortcut(.escape, modifiers: []) : nil)
                 }
                 Button("Propose Changes") { propose() }
-                    .keyboardShortcut(.return, modifiers: .command)
+                    .keyboardShortcut(focused ? KeyboardShortcut(.return, modifiers: .command) : nil)
                     .buttonStyle(.borderedProminent)
                     .disabled(proposeTask != nil || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .help("Ask Claude for the changes (\u{2318}\u{21A9})")
             }
             .controlSize(.small)
         }
-        .onAppear { focused = true }
+        .onAppear { if takesFocus || edited { focused = true } }
+        .onChange(of: takesFocus) { if $0 { focused = true } }   // the wand clicked while open
     }
 
     private func propose() {
@@ -555,8 +592,14 @@ struct FreeformUpdatePanel: View {
         let model = AnthropicReview.model, effort = AnthropicReview.effort, maxTokens = AnthropicReview.maxTokens
         error = nil
         started = Date()
+        let hadFocus = focused
         proposeTask = Task { @MainActor in
-            defer { proposeTask = nil }
+            defer {
+                proposeTask = nil
+                // The editor is disabled during the request, which drops its focus, and the
+                // shortcuts need it. Set once the editor is enabled again.
+                if hadFocus && proposal == nil { DispatchQueue.main.async { focused = true } }
+            }
             do {
                 let p = try await FreeformUpdate.propose(text: request, detail: d, candidates: candidates,
                                                          questions: questions, initials: who,
@@ -600,9 +643,9 @@ struct FreeformUpdatePanel: View {
                         .keyboardShortcut(.return, modifiers: .command)
                         .buttonStyle(.borderedProminent)
                 } else {
-                    Button("Edit Request") { proposal = nil; error = nil }
+                    Button("Edit Request") { edited = true; proposal = nil; error = nil }
                         .disabled(isApplying)
-                    Button("Cancel", action: onClose)
+                    Button("Cancel", action: cancel)
                         .keyboardShortcut(.escape, modifiers: [])
                         .disabled(isApplying)
                     let count = p.actions.filter { selected.contains($0.id) }.count
@@ -654,16 +697,21 @@ struct FreeformUpdatePanel: View {
         error = nil
         Task { @MainActor in
             var notesAdded = false
+            var made = 0, requestLost = false
             for a in chosen {
                 do {
                     let after = notesAdded
                     try await Task.detached { try FreeformUpdate.apply(a, to: d, notesAdded: after, workingDirectory: dir) }.value
                     succeeded.insert(a.id)
+                    made += 1
                     if a.kind == .answer { notesAdded = true }
                 } catch {
                     failures[a.id] = error.localizedDescription
+                    if a.kind == .note { requestLost = true }
                 }
             }
+            // Kept if nothing was done, or if the request itself didn't get into Notes.
+            if made > 0 && !requestLost { DescribeDrafts.save("", workspace: dir, issueID: d.id) }
             isApplying = false
             applied = true
             onApplied()

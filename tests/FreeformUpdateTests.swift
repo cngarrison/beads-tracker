@@ -5,6 +5,15 @@
 import Foundation
 
 @MainActor func freeformUpdateTests() async {
+    test("FreeformUpdate: a request is kept per issue until it is blank") {
+        DescribeDrafts.save("bump to P1", workspace: "/w", issueID: "x-1")
+        check(DescribeDrafts.text(workspace: "/w", issueID: "x-1"), "bump to P1")
+        check(DescribeDrafts.text(workspace: "/w", issueID: "x-2"), "")
+        check(DescribeDrafts.text(workspace: "/other", issueID: "x-1"), "")
+        DescribeDrafts.save(" \n", workspace: "/w", issueID: "x-1")
+        check(DescribeDrafts.text(workspace: "/w", issueID: "x-1"), "")
+    }
+
     let questions = [
         ReviewItem(section: "Notes", kind: .question, quote: "(1) Keep the default?", label: "(1)"),
         ReviewItem(section: "Notes", kind: .decision, quote: "(2) Which option should we take?",
