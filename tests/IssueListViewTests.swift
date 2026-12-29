@@ -106,7 +106,7 @@ import Foundation
     }
 }
 
-/// The count shown for these issues once nested. The view gets its total from `allIssueIDs`,
+/// The count shown for these issues once nested. The view counts them in `applyLocalFilters`,
 /// which is private, so the tree is counted here instead.
 private func countText(_ flat: [BeadsIssue]) -> String {
     func total(_ issues: [BeadsIssue]) -> Int { issues.reduce(0) { $0 + 1 + total($1.children ?? []) } }
