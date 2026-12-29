@@ -61,6 +61,36 @@ func issueCountText(total: Int, topLevel: Int) -> String {
     return total == topLevel ? all : "\(all) \u{00B7} \(topLevel) top-level"
 }
 
+/// The issues of `all` that match, plus the parents above them that don't, marked `isContext`,
+/// so that a match stays nested where it belongs instead of moving to the top level. Keeps the
+/// order of `all`.
+func addingContextParents(_ all: [BeadsIssue], matching: (BeadsIssue) -> Bool) -> [BeadsIssue] {
+    let matched = Set(all.filter(matching).map(\.id))
+    let parents = Dictionary(all.compactMap { i in i.parentID.map { (i.id, $0) } }, uniquingKeysWith: { _, last in last })
+    var context = Set<String>()
+    for id in matched {
+        var next = parents[id]
+        // Stops at a parent already added, which also guards against a parent cycle.
+        while let parent = next, matched.contains(parent) || context.insert(parent).inserted {
+            if matched.contains(parent) { break }   // its own parents are added on its turn
+            next = parents[parent]
+        }
+    }
+    return all.compactMap { issue in
+        if matched.contains(issue.id) { return issue }
+        guard context.contains(issue.id) else { return nil }
+        var parent = issue
+        parent.isContext = true
+        return parent
+    }
+}
+
+/// Whether an issue's ID contains any of the IDs typed, separated by spaces and/or commas.
+func idMatches(_ id: String, query: String) -> Bool {
+    let terms = query.split(whereSeparator: { $0 == "," || $0.isWhitespace })
+    return terms.isEmpty || terms.contains { id.localizedCaseInsensitiveContains($0) }
+}
+
 struct IssueListView: View {
     let workingDirectory: String
     var refreshTrigger: Int = 0
@@ -68,8 +98,10 @@ struct IssueListView: View {
 
     /// Displayed tree: the workspace store's issues after local filters and nesting.
     @State private var issues:       [BeadsIssue] = []
-    /// Every issue in the displayed tree, children included (what expanding all rows would show).
+    /// The displayed issues that match the filters, children included, and those of them that have
+    /// no parent row. The dimmed parents (`isContext`) count in neither.
     @State private var totalIssueCount = 0
+    @State private var topLevelIssueCount = 0
     /// Action failures (claim/close/status); load failures come from the store.
     @State private var errorMessage: String? = nil
     @State private var copiedID:     String? = nil
@@ -89,6 +121,9 @@ struct IssueListView: View {
     // Persistent state (SceneStorage for per-window persistence across quit/reopen)
     @SceneStorage("expandedIDsJSON") private var expandedIDsJSON: String = "[]"
     @SceneStorage("selectedIDsJSON") private var selectedIDsJSON: String = "[]"
+    /// Dimmed parents (`isContext`) start expanded, so the matches under them show; these are the
+    /// ones collapsed by hand.
+    @SceneStorage("collapsedContextIDsJSON") private var collapsedContextIDsJSON: String = "[]"
     
     // Selection state: @State intermediary synced with @SceneStorage
     // (needed because List selection binding requires the state to be applied AFTER rows render)
@@ -130,6 +165,11 @@ struct IssueListView: View {
     private var expandedIDs: Set<String> {
         get { decodeIDSet(expandedIDsJSON) }
         nonmutating set { expandedIDsJSON = encodeIDSet(newValue) }
+    }
+
+    private var collapsedContextIDs: Set<String> {
+        get { decodeIDSet(collapsedContextIDsJSON) }
+        nonmutating set { collapsedContextIDsJSON = encodeIDSet(newValue) }
     }
 
     /// Searching by ID shows matches whatever their status, priority or type: if you know the
@@ -177,8 +217,6 @@ struct IssueListView: View {
         if !f.ignoring, !f.labels.isEmpty,
            !(issue.labels ?? []).contains(where: { f.labels.contains($0) }) { return false }
 
-        // `.id` is matched on the tree instead (clientSideSearchFilter) so matches keep
-        // their ancestors.
         let q = titleSearch.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return true }
         switch searchScope {
@@ -189,7 +227,7 @@ struct IssueListView: View {
                                || issue.description?.localizedCaseInsensitiveContains(q) == true
                                || issue.notes?.localizedCaseInsensitiveContains(q) == true
         case .comments:    return f.comments[issue.id]?.values.contains { $0.localizedCaseInsensitiveContains(q) } ?? false
-        case .id:          return true
+        case .id:          return idMatches(issue.id, query: q)
         }
     }
 
@@ -220,7 +258,7 @@ struct IssueListView: View {
     }
 
     /// For Last Modified: each issue's newest `updatedAt` among itself and its descendants in
-    /// `flat` (the filtered list), so an epic rises when a visible child changes. Hidden
+    /// `flat` (the displayed list), so an epic rises when a visible child changes. Hidden
     /// children don't count, so the order always matches what's on screen.
     private func latestVisibleChange(_ flat: [BeadsIssue]) -> [String: String] {
         var children: [String: [BeadsIssue]] = [:]
@@ -392,7 +430,7 @@ struct IssueListView: View {
                 Text(issueCountLabel)
                     .foregroundStyle(.secondary).font(.subheadline)
                     .lineLimit(1)
-                    .help("\(issueCountLabel)\nMatching the filters, including children under collapsed rows")
+                    .help("\(issueCountLabel)\nMatching the filters, including children under collapsed rows. Dimmed parents don\u{2019}t match and aren\u{2019}t counted.")
             }
 
             liveStatusIndicator
@@ -455,7 +493,7 @@ struct IssueListView: View {
         .background(.bar)
     }
 
-    private var issueCountLabel: String { issueCountText(total: totalIssueCount, topLevel: issues.count) }
+    private var issueCountLabel: String { issueCountText(total: totalIssueCount, topLevel: topLevelIssueCount) }
 
     // MARK: - Live/Manual Status Indicator
 
@@ -1216,17 +1254,12 @@ struct IssueListView: View {
         updateKnownTypes(source)
         let comments = comments ?? workspace.comments
         let filters = currentFilterSets(comments: comments)
-        var tree = BeadsRunner.buildTree(sortedForDisplay(source.filter { passesLocalFilters($0, filters) }))
-
-        // Client-side filtering for `.id` scope matches on the tree so that matching
-        // children keep their ancestors.
-        let searchQuery = titleSearch.trimmingCharacters(in: .whitespaces)
-        if !searchQuery.isEmpty, searchScope == .id {
-            tree = clientSideSearchFilter(tree, query: searchQuery, scope: searchScope)
-        }
+        let shown = addingContextParents(source) { passesLocalFilters($0, filters) }
+        let tree = BeadsRunner.buildTree(sortedForDisplay(shown))
         issues = tree
-        let validIDs = allIssueIDs(in: tree)
-        totalIssueCount = validIDs.count
+        let validIDs = Set(shown.map(\.id))
+        totalIssueCount = shown.filter { !$0.isContext }.count
+        topLevelIssueCount = tree.filter { !$0.isContext }.count
 
         // Until the store has loaded, the list is empty for lack of data, not because the
         // saved IDs are gone; pruning now would wipe the persisted expansion state.
@@ -1241,6 +1274,8 @@ struct IssueListView: View {
         // Clean up expanded IDs
         let keptExpanded = expandedIDs.intersection(validIDs)
         if keptExpanded != expandedIDs { expandedIDs = keptExpanded }
+        let keptCollapsed = collapsedContextIDs.intersection(validIDs)
+        if keptCollapsed != collapsedContextIDs { collapsedContextIDs = keptCollapsed }
 
         // Persist cleaned selection back to SceneStorage
         selectedIDsJSON = encodeIDSet(selectedIDs)
@@ -1251,13 +1286,17 @@ struct IssueListView: View {
     private func issueTreeNode(_ issue: BeadsIssue) -> some View {
         IssueTreeNode(issue: issue,
                       expandedIDs: expandedIDs,
+                      collapsedContextIDs: collapsedContextIDs,
                       showDetailPanel: showDetailPanel,
                       copiedID: copiedID,
-                      setExpanded: { id, isExpanded in
-                          if isExpanded {
-                              expandedIDs.insert(id)
+                      setExpanded: { issue, isExpanded in
+                          if issue.isContext {
+                              if isExpanded { collapsedContextIDs.remove(issue.id) }
+                              else { collapsedContextIDs.insert(issue.id) }
+                          } else if isExpanded {
+                              expandedIDs.insert(issue.id)
                           } else {
-                              expandedIDs.remove(id)
+                              expandedIDs.remove(issue.id)
                           }
                       },
                       row: { issueRowContent($0) })
@@ -1299,50 +1338,6 @@ struct IssueListView: View {
         }
         return Set(array)
     }
-    
-    /// Client-side substring search over the issue tree for the `.id` scope.
-    /// The query may hold several IDs separated by spaces and/or commas; an issue matches
-    /// when its `issue.id` contains any of them (case-insensitive). Preserves tree structure:
-    /// an ancestor is kept (with only its matching descendants) whenever it or any
-    /// descendant matches, so matches still display in context within the tree.
-    private func clientSideSearchFilter(_ list: [BeadsIssue], query: String, scope: SearchScope) -> [BeadsIssue] {
-        let terms = query.lowercased()
-            .split(whereSeparator: { $0 == "," || $0.isWhitespace })
-            .map(String.init)
-        guard !terms.isEmpty else { return list }
-        func matches(_ issue: BeadsIssue) -> Bool {
-            let id = issue.id.lowercased()
-            return terms.contains { id.contains($0) }
-        }
-        func filter(_ items: [BeadsIssue]) -> [BeadsIssue] {
-            var result: [BeadsIssue] = []
-            for item in items {
-                let filteredChildren = item.children.map { filter($0) }
-                let selfMatches = matches(item)
-                if selfMatches || !(filteredChildren?.isEmpty ?? true) {
-                    var newItem = item
-                    newItem.children = (filteredChildren?.isEmpty ?? true) ? nil : filteredChildren
-                    result.append(newItem)
-                }
-            }
-            return result
-        }
-        return filter(list)
-    }
-
-    private func allIssueIDs(in list: [BeadsIssue]) -> Set<String> {
-        var ids = Set<String>()
-        func walk(_ items: [BeadsIssue]) {
-            for issue in items {
-                ids.insert(issue.id)
-                if let children = issue.children {
-                    walk(children)
-                }
-            }
-        }
-        walk(list)
-        return ids
-    }
 }
 
 // MARK: - Issue Tree Node
@@ -1355,21 +1350,23 @@ struct IssueListView: View {
 private struct IssueTreeNode<Row: View>: View {
     let issue: BeadsIssue
     let expandedIDs: Set<String>
+    let collapsedContextIDs: Set<String>
     let showDetailPanel: Bool
     let copiedID: String?
-    let setExpanded: (String, Bool) -> Void
+    let setExpanded: (BeadsIssue, Bool) -> Void
     @ViewBuilder let row: (BeadsIssue) -> Row
 
     var body: some View {
         if let children = issue.children, !children.isEmpty {
             DisclosureGroup(
                 isExpanded: Binding(
-                    get: { expandedIDs.contains(issue.id) },
-                    set: { setExpanded(issue.id, $0) }
+                    get: { issue.isContext ? !collapsedContextIDs.contains(issue.id) : expandedIDs.contains(issue.id) },
+                    set: { setExpanded(issue, $0) }
                 )
             ) {
                 ForEach(children) { child in
                     IssueTreeNode(issue: child, expandedIDs: expandedIDs,
+                                  collapsedContextIDs: collapsedContextIDs,
                                   showDetailPanel: showDetailPanel, copiedID: copiedID,
                                   setExpanded: setExpanded, row: row)
                 }
@@ -2794,6 +2791,7 @@ struct IssueRow: View {
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }
+        .opacity(issue.isContext ? 0.45 : 1)
         .contentShape(Rectangle())
         // With the detail panel shown, the row has no tap gestures so the List's own selection
         // (click, ⌘-click, Shift-click, drag) works; double-click edits via the List's
@@ -2815,9 +2813,10 @@ struct IssueRow: View {
                 Button("Close") { onClose() }
             }
         }
-        .help(showDetailPanel
-            ? "Click to select \u{00B7} Double-click to edit"
-            : "Click to copy ID \u{00B7} Double-click to edit")
+        .help((issue.isContext ? "Doesn\u{2019}t match the filters or search; shown because an issue under it does\n" : "")
+            + (showDetailPanel
+                ? "Click to select \u{00B7} Double-click to edit"
+                : "Click to copy ID \u{00B7} Double-click to edit"))
         .padding(.vertical, 2)
     }
 
