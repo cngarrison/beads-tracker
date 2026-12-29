@@ -1265,12 +1265,16 @@ struct NoteReplyEditor: View {
     }
 }
 
+private let askClaudeHelp = "Ask Claude about this, such as which document it refers to"
+
 /// One question/decision in the "Needs you" list, with its reply control.
 struct ReviewItemRow: View {
     let item: ReviewItem
     let answered: Bool
     let isReplying: Bool
     let onReply: () -> Void
+    /// Opens the quick chat about this item; nil where the card can't offer it.
+    var onAsk: (() -> Void)? = nil
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -1290,6 +1294,12 @@ struct ReviewItemRow: View {
                 Image(systemName: "checkmark.circle.fill")
                     .foregroundStyle(.green)
                     .help("A reply in Notes refers to this")
+            }
+            if let onAsk {
+                Button("Ask Claude", action: onAsk)
+                    .buttonStyle(.borderless)
+                    .controlSize(.small)
+                    .help(askClaudeHelp)
             }
             Button("Reply", action: onReply)
                 .buttonStyle(.borderless)
@@ -1328,6 +1338,8 @@ struct DecisionItemView: View {
     @Binding var draft: DraftAnswer
     /// An option's suggested updates, checked against the issue as it is now.
     var changes: (ReviewOption) -> [UpdateAction] = { _ in [] }
+    /// Opens the quick chat about this item; nil where the card can't offer it.
+    var onAsk: (() -> Void)? = nil
     @State private var showSource = false
 
     var body: some View {
@@ -1365,10 +1377,13 @@ struct DecisionItemView: View {
                 GrowingTextEditor(text: $draft.comment,
                                   placeholder: item.options.isEmpty ? "Your answer" : "Comment (optional)")
             }
-            Button(showSource ? "Hide source" : "Show source") { showSource.toggle() }
-                .buttonStyle(.link)
-                .font(.caption)
-                .help("The text this item was found in (\(item.section))")
+            HStack(spacing: 12) {
+                Button(showSource ? "Hide source" : "Show source") { showSource.toggle() }
+                    .help("The text this item was found in (\(item.section))")
+                if let onAsk { Button("Ask Claude", action: onAsk).help(askClaudeHelp) }
+            }
+            .buttonStyle(.link)
+            .font(.caption)
             if showSource {
                 Text("\(item.section): \u{201C}\(plainQuote(item.quote))\u{201D}")
                     .font(.caption).italic().foregroundStyle(.secondary)

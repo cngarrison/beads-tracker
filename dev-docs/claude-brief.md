@@ -18,6 +18,11 @@ saved alongside the briefs as `<time>-new-issue.json` and `<time>-<id>-update.js
 changes also sends the open questions of the issue's brief, if it has one, and turns the answers
 it finds in the request into the same Notes replies.
 
+Ask Claude on a Needs-you item (`QuickChat.swift`) uses it as well, saved as
+`<time>-<id>-ask.json`. It sends the same five text sections, the ids and titles of the linked
+issues, the item and the question, and gets back an answer and the documents it refers to. A
+document that isn't written in the text sent is dropped.
+
 ---
 
 ## The flow
@@ -417,8 +422,9 @@ tail -f ~/Library/Logs/BeadsTracker/beads-tracker.log | grep '\[brief\]'
 
 Using Claude sends the issue's title and its Description, Design, Acceptance Criteria, Notes
 and Comments to the Anthropic API under your API key and your organisation's data settings.
-Nothing else about the workspace is sent, and nothing is sent at all while Needs you uses the
-built-in rules or is off. The key is stored in the macOS Keychain (service
+Nothing else about the workspace is sent for a brief, and no brief is asked for while Needs you
+uses the built-in rules or is off. (Describe, Describe changes and Ask Claude send their own
+requests when you use them.) The key is stored in the macOS Keychain (service
 `BeadsTracker.anthropic-api-key`) and sent only to `api.anthropic.com`.
 
 ---

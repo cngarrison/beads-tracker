@@ -96,7 +96,8 @@ Key resources:
   `WorkspaceStore.swift` (shared per-workspace in-memory issue store, patched from events),
   `ReviewTools.swift` (detail-panel "Needs you" review, replies appended to Notes, optional Claude Haiku),
   `FreeformCreate.swift` (create sheet's Describe mode: Claude proposes the form's fields),
-  `FreeformUpdate.swift` (detail card's Describe changes: proposed changes as a checklist)
+  `FreeformUpdate.swift` (detail card's Describe changes: proposed changes as a checklist),
+  `QuickChat.swift` (Ask Claude on a Needs-you item: one answer and the documents it refers to)
 - **Tests:** `tests/` (run by `make test`; `TestRunner.swift` holds the entry point and helpers)
 - **Build/config:** `Makefile`, `Info.plist`, `BeadsTracker.entitlements`, `.github/` (release
   workflow), `scripts/` (release-version.sh, release-notes.sh: GitHub release notes built from
