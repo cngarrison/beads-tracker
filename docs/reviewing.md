@@ -59,9 +59,14 @@ below: **Open** a file or web page, **Show in Finder**, or **Copy** the path. Fi
 in the repository folder. Scripts, folders and other files that aren't plain documents are only
 shown in the Finder.
 
-It is one question and one answer: Claude sees this issue and the titles of the issues linked to
-it, not the files or the other issues' text, and doesn't remember earlier questions. If the
-document isn't named in the issue, Claude says so, and may suggest a linked issue to look in.
+When this issue doesn't name the document, Claude can search the repository's other issues and
+read the likeliest ones, such as the parent, before it answers. It says which issue the answer
+came from. It makes only a few such lookups, each of which adds a few seconds, and doesn't see the
+other issues' comments. The text of the issues it reads, and the titles and short excerpts of those
+a search finds, are sent to Claude too.
+
+It is one question and one answer: Claude doesn't open the files or remember earlier questions. If
+it can't find the document, it says so.
 Nothing is added to the issue. This needs an API key (see [Settings](#settings)), but works with
 the built-in rules too.
 

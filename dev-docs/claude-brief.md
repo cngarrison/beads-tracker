@@ -20,8 +20,14 @@ it finds in the request into the same Notes replies.
 
 Ask Claude on a Needs-you item (`QuickChat.swift`) uses it as well, saved as
 `<time>-<id>-ask.json`. It sends the same five text sections, the ids and titles of the linked
-issues, the item and the question, and gets back an answer and the documents it refers to. A
-document that isn't written in the text sent is dropped.
+issues, the item and the question, and gets back an answer and the documents it refers to.
+
+Before answering, Claude may use two tools, `search_issues` and `read_issue` (`IssueLookup`), which
+read the workspace's other issues from the store without running `bd`. `structured` runs them and
+sends the conversation again with the results, for at most four rounds of three calls; the request
+after those has `tool_choice` `none`, so it must answer. The saved record is the last request, which
+holds the whole conversation. A document that isn't written in the issue text sent, whether at the
+start or by a tool, is dropped; so the tools never repeat Claude's own query in their results.
 
 ---
 
@@ -428,7 +434,9 @@ Using Claude sends the issue's title and its Description, Design, Acceptance Cri
 and Comments to the Anthropic API under your API key and your organisation's data settings.
 Nothing else about the workspace is sent for a brief, and no brief is asked for while Needs you
 uses the built-in rules or is off. (Describe, Describe changes and Ask Claude send their own
-requests when you use them.) The key is stored in the macOS Keychain (service
+requests when you use them. Ask Claude can also send the text of other issues Claude
+reads, and the ids, statuses, titles and short excerpts of up to 20 that each search finds, all
+without their comments.) The key is stored in the macOS Keychain (service
 `BeadsTracker.anthropic-api-key`) and sent only to `api.anthropic.com`.
 
 ---

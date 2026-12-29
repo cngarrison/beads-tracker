@@ -18,7 +18,8 @@ no database or API layer of its own. The project tracks its own development in `
   (detail-panel "Needs you" review, replies appended to Notes, optional Claude Haiku),
   `FreeformCreate.swift` (create sheet's Describe mode: Claude proposes the form's fields),
   `FreeformUpdate.swift` (detail card's Describe changes: proposed changes as a checklist),
-  `QuickChat.swift` (Ask Claude on a Needs-you item: one answer and the documents it refers to),
+  `QuickChat.swift` (Ask Claude on a Needs-you item: one answer and the documents it refers to, found in
+  this issue or by looking in others),
   `BTLog.swift`
 - **Tests:** `tests/` (run by `make test`; `TestRunner.swift` holds the entry point and helpers)
 - **Build/config:** `Makefile`, `Info.plist`, `BeadsTracker.entitlements`, `.github/` (release
