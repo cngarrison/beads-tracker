@@ -19,10 +19,41 @@ import Foundation
         ]), "4 issues \u{00B7} 2 top-level")
     }
 
-    test("IssueListView: a child whose parent is filtered out counts as top-level") {
-        check(countText([sampleIssue("a"), sampleIssue("b.1", parent: "b")]), "2 issues")
-        check(countText([sampleIssue("a"), sampleIssue("a.1", parent: "a"), sampleIssue("b.1", parent: "b")]),
-              "3 issues \u{00B7} 2 top-level")
+    test("IssueListView: a match keeps its filtered-out parents, marked as context") {
+        let all = [
+            sampleIssue("a", status: "in_progress"), sampleIssue("a.1", status: "closed", parent: "a"),
+            sampleIssue("a.1.1", parent: "a.1"), sampleIssue("a.2", status: "closed", parent: "a"),
+            sampleIssue("b"), sampleIssue("b.1", parent: "b"), sampleIssue("c", status: "closed"),
+        ]
+        let shown = addingContextParents(all) { $0.status == "open" }
+        check(shown.map(\.id), ["a", "a.1", "a.1.1", "b", "b.1"])   // not a.2 or c: nothing under them matches
+        check(shown.filter(\.isContext).map(\.id), ["a", "a.1"])
+        check(BeadsRunner.buildTree(shown).map(\.id), ["a", "b"])
+    }
+
+    test("IssueListView: a context parent is found above a matching parent, and a cycle ends") {
+        let nested = [sampleIssue("a", status: "closed"), sampleIssue("a.1", parent: "a"), sampleIssue("a.1.1", parent: "a.1")]
+        check(addingContextParents(nested) { $0.status == "open" }.filter(\.isContext).map(\.id), ["a"])
+        let cycle = [sampleIssue("x", parent: "z"), sampleIssue("y", status: "closed", parent: "z"),
+                     sampleIssue("z", status: "closed", parent: "y")]
+        check(addingContextParents(cycle) { $0.status == "open" }.count, 3)
+    }
+
+    test("IssueListView: showing more statuses never lowers the top-level count") {
+        let all = [sampleIssue("a", status: "in_progress"), sampleIssue("a.1", parent: "a"),
+                   sampleIssue("a.2", parent: "a"), sampleIssue("b")]
+        func topLevel(_ statuses: Set<String>) -> Int {
+            BeadsRunner.buildTree(addingContextParents(all) { statuses.contains($0.status) }).filter { !$0.isContext }.count
+        }
+        check(topLevel(["open"]), 1)
+        check(topLevel(["open", "in_progress"]), 2)
+    }
+
+    test("IssueListView: an ID search takes several IDs, in any case") {
+        check(idMatches("bt-ah4.1", query: "BT-AH4"), true)
+        check(idMatches("bt-ah4.1", query: "bt-xyz, ah4.1"), true)
+        check(idMatches("bt-ah4.1", query: "bt-xyz bt-abc"), false)
+        check(idMatches("bt-ah4.1", query: ","), true)   // no ID typed yet
     }
 
     test("IssueListView: an empty list counts none") {

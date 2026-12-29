@@ -12,6 +12,9 @@ The count above the list, such as *281 issues · 234 top-level*, covers every is
 the filters, including children under collapsed rows. Top-level issues are the ones not nested
 under another. When nothing is nested, only the total is shown.
 
+When an issue matches the filters or search but its parent doesn't, the parent is still shown,
+dimmed and expanded, so you can see where the issue belongs. Dimmed parents aren't counted.
+
 ## Filter and sort
 
 The menus above the list filter by **status**, **priority**, **type** and **label**. The type
@@ -38,7 +41,7 @@ Click the search field or press `⌘F`. The menu beside it picks what to search:
   when you choose this, so the first results can take a moment, and are kept up to date while it
   stays chosen. **All Content** doesn't include them.
 - **ID**: type one or more IDs separated by spaces or commas. Matching issues are shown
-  whatever their status, priority or type; the filter menus dim while they are ignored.
+  whatever their status, priority, type or labels; the filter menus dim while they are ignored.
 
 Each window remembers its filters, search scope and search text when you quit and reopen the
 app, so an ID search for the issues you are working on is still there next time. Clear the
