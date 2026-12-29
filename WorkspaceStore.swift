@@ -432,6 +432,11 @@ final class WorkspaceStore: ObservableObject {
             due: r.due, deferUntil: r.deferUntil)
     }
 
+    /// Every issue's detail by id, without comments: a copy for Ask Claude to look in.
+    func allDetails() -> [String: BeadsIssueDetail] {
+        records.keys.reduce(into: [:]) { $0[$1] = detail(for: $1, comments: nil) }
+    }
+
     // MARK: Helpers
 
     private static func rfc3339Second(_ date: Date) -> String {

@@ -702,32 +702,41 @@ enum AnthropicReview {
         """
     }
 
-    /// Sends one Messages request whose answer must match `schema` (structured output), and
-    /// returns the answer parsed from its text block, with timings. Every outcome saves the
-    /// request and what came back (BriefRecorder, named after `recordID`); a successful answer
-    /// is saved under `answerKey` so it reads as JSON. `task` and `retry` complete the error
-    /// messages ("Claude declined to <task>", "..., then <retry>").
+    /// Tools Claude may use before it answers, and how to run them.
+    struct Lookups {
+        let definitions: [[String: Any]]
+        /// Requests that may use the tools; the one after them must answer.
+        let maxRounds: Int
+        /// Calls run from one response; any beyond are refused.
+        let maxCallsPerRound: Int
+        /// Runs a tool by name with its input.
+        let run: (String, [String: Any]) -> (text: String, isError: Bool)
+    }
+
+    /// Sends a Messages request whose answer must match `schema` (structured output), and
+    /// returns the answer parsed from its text block, with timings. With `lookups`, Claude may
+    /// first ask for tools to be run: each round sends the conversation again with their results,
+    /// and the timings and tokens are the sum of the rounds. Every outcome saves the last
+    /// request, which holds the whole conversation, and what came back (BriefRecorder, named
+    /// after `recordID`); a successful answer is saved under `answerKey` so it reads as JSON.
+    /// `task` and `retry` complete the error messages ("Claude declined to <task>", "..., then
+    /// <retry>").
     static func structured(recordID: String, task: String, retry: String, logCategory: String, answerKey: String,
                            system: String, user: String, schema: [String: Any],
-                           model: String, effort: String, maxTokens: Int, apiKey: String)
+                           model: String, effort: String, maxTokens: Int, apiKey: String, lookups: Lookups? = nil)
         async throws -> ([String: Any], BriefTiming) {
         var timing = BriefTiming(model: model, effort: effort, maxTokens: maxTokens)
-        let started = Date()
-        var req = request("messages", apiKey: apiKey)
-        req.httpMethod = "POST"
-        let body: [String: Any] = [
+        var started = Date()
+        var messages: [[String: Any]] = [["role": "user", "content": user]]
+        var body: [String: Any] = [
             "model": model,
             "max_tokens": maxTokens,
             "system": system,
             "output_config": ["effort": effort, "format": ["type": "json_schema", "schema": schema]],
-            "messages": [["role": "user", "content": user]],
+            "messages": messages,
         ]
-        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        if let lookups { body["tools"] = lookups.definitions }
 
-        timing.prepare = Date().timeIntervalSince(started)
-
-        let collector = TaskMetricsCollector()
-        let sent = Date()
         // Every outcome below saves the request and what came back (BriefRecorder).
         func record(_ response: Any?, error: String?) -> URL? {
             BriefRecorder.save(issueID: recordID, request: body, response: response, error: error, timing: timing)
@@ -735,56 +744,86 @@ enum AnthropicReview {
         func fail(_ message: String, response: Any?) -> ReviewError {
             ReviewError(message: message, recordURL: record(response, error: message))
         }
-        let json: [String: Any]
-        do {
-            let (data, status) = try await sendRaw(req, delegate: collector)
-            do {
-                json = try checked(data, status: status)
-            } catch {
-                timing.request = Date().timeIntervalSince(sent)
-                let raw: Any = (try? JSONSerialization.jsonObject(with: data)) ?? String(decoding: data, as: UTF8.self)
-                BTLog.log("failed \(timing.logLine): \(error.localizedDescription)", category: logCategory)
-                throw fail(error.localizedDescription, response: raw)
-            }
-        } catch let error as ReviewError {
-            throw error
-        } catch {
-            timing.request = Date().timeIntervalSince(sent)
-            BTLog.log("failed \(timing.logLine): \(error.localizedDescription)", category: logCategory)
-            throw fail(error.localizedDescription, response: nil)
-        }
-        let received = Date()
-        timing.request = received.timeIntervalSince(sent)
-        if let t = collector.metrics?.transactionMetrics.last {
-            if let start = t.domainLookupStartDate ?? t.connectStartDate, let end = t.connectEndDate {
-                timing.connect = end.timeIntervalSince(start)
-            }
-            if let reqEnd = t.requestEndDate, let respStart = t.responseStartDate {
-                timing.waiting = respStart.timeIntervalSince(reqEnd)
-            }
-            if let respStart = t.responseStartDate, let respEnd = t.responseEndDate {
-                timing.download = respEnd.timeIntervalSince(respStart)
-            }
-            timing.requestID = (t.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "request-id")
-        }
-        if let usage = json["usage"] as? [String: Any] {
-            timing.inputTokens = usage["input_tokens"] as? Int
-            timing.outputTokens = usage["output_tokens"] as? Int
-        }
+        var json: [String: Any]
+        var received: Date
+        var round = 0
+        while true {
+            if let lookups, round == lookups.maxRounds { body["tool_choice"] = ["type": "none"] }
+            var req = request("messages", apiKey: apiKey)
+            req.httpMethod = "POST"
+            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+            timing.prepare += Date().timeIntervalSince(started)
 
-        switch json["stop_reason"] as? String {
-        case "refusal":
-            BTLog.log("refused \(timing.logLine)", category: logCategory)
-            throw fail("Claude declined to \(task).", response: json)
-        case "max_tokens":
-            BTLog.log("cut off \(timing.logLine)", category: logCategory)
-            throw fail("Claude's answer was cut off at the \(maxTokens.formatted())-token output limit "
-                + "(its thinking counts toward the limit) after \(BriefTiming.secs(timing.request)). "
-                + "Raise Output limit or lower Effort in Review settings, then \(retry).", response: json)
-        default: break
+            let collector = TaskMetricsCollector()
+            let sent = Date()
+            do {
+                let (data, status) = try await sendRaw(req, delegate: collector)
+                do {
+                    json = try checked(data, status: status)
+                } catch {
+                    timing.request += Date().timeIntervalSince(sent)
+                    let raw: Any = (try? JSONSerialization.jsonObject(with: data)) ?? String(decoding: data, as: UTF8.self)
+                    BTLog.log("failed \(timing.logLine): \(error.localizedDescription)", category: logCategory)
+                    throw fail(error.localizedDescription, response: raw)
+                }
+            } catch let error as ReviewError {
+                throw error
+            } catch {
+                timing.request += Date().timeIntervalSince(sent)
+                BTLog.log("failed \(timing.logLine): \(error.localizedDescription)", category: logCategory)
+                throw fail(error.localizedDescription, response: nil)
+            }
+            received = Date()
+            timing.request += received.timeIntervalSince(sent)
+            if let t = collector.metrics?.transactionMetrics.last {
+                if let start = t.domainLookupStartDate ?? t.connectStartDate, let end = t.connectEndDate {
+                    timing.connect = (timing.connect ?? 0) + end.timeIntervalSince(start)
+                }
+                if let reqEnd = t.requestEndDate, let respStart = t.responseStartDate {
+                    timing.waiting = (timing.waiting ?? 0) + respStart.timeIntervalSince(reqEnd)
+                }
+                if let respStart = t.responseStartDate, let respEnd = t.responseEndDate {
+                    timing.download = (timing.download ?? 0) + respEnd.timeIntervalSince(respStart)
+                }
+                timing.requestID = (t.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "request-id")
+            }
+            if let usage = json["usage"] as? [String: Any] {
+                if let tokens = usage["input_tokens"] as? Int { timing.inputTokens = (timing.inputTokens ?? 0) + tokens }
+                if let tokens = usage["output_tokens"] as? Int { timing.outputTokens = (timing.outputTokens ?? 0) + tokens }
+            }
+
+            switch json["stop_reason"] as? String {
+            case "refusal":
+                BTLog.log("refused \(timing.logLine)", category: logCategory)
+                throw fail("Claude declined to \(task).", response: json)
+            case "max_tokens":
+                BTLog.log("cut off \(timing.logLine)", category: logCategory)
+                throw fail("Claude's answer was cut off at the \(maxTokens.formatted())-token output limit "
+                    + "(its thinking counts toward the limit) after \(BriefTiming.secs(timing.request)). "
+                    + "Raise Output limit or lower Effort in Review settings, then \(retry).", response: json)
+            default: break
+            }
+
+            // Tools run only at this stop reason: at any other, a call in the answer may be incomplete.
+            guard let lookups, round < lookups.maxRounds, json["stop_reason"] as? String == "tool_use",
+                  let content = json["content"] as? [[String: Any]] else { break }
+            try Task.checkCancellation()
+            started = Date()
+            let calls = content.filter { $0["type"] as? String == "tool_use" }
+            let results = calls.enumerated().map { index, call -> [String: Any] in
+                let result = index < lookups.maxCallsPerRound
+                    ? lookups.run(call["name"] as? String ?? "", call["input"] as? [String: Any] ?? [:])
+                    : (text: "Too many calls at once; this one was not run.", isError: true)
+                return ["type": "tool_result", "tool_use_id": call["id"] as? String ?? "",
+                        "content": result.text, "is_error": result.isError]
+            }
+            // The answer goes back exactly as it came, thinking blocks included, as the API requires.
+            messages += [["role": "assistant", "content": content], ["role": "user", "content": results]]
+            body["messages"] = messages
+            round += 1
         }
         let blocks = json["content"] as? [[String: Any]] ?? []
-        guard let text = blocks.first(where: { $0["type"] as? String == "text" })?["text"] as? String,
+        guard let text = blocks.last(where: { $0["type"] as? String == "text" })?["text"] as? String,
               let parsed = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any]
         else { throw fail("Claude returned an unreadable answer.", response: json) }
         timing.parse = Date().timeIntervalSince(received)
