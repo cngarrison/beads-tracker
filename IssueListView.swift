@@ -47,6 +47,90 @@ enum IssueSort: String, CaseIterable {
     case status   = "Status"          // In Progress, Open, Blocked, Deferred, Closed; then priority order
 }
 
+/// What the Issues list is divided into sections by.
+enum IssueGrouping: String, CaseIterable {
+    case none     = "None"
+    case type     = "Type"
+    case status   = "Status"
+    case assignee = "Assignee"
+    case label    = "Label"
+}
+
+/// One section of the grouped Issues list.
+struct IssueGroup: Identifiable {
+    /// Not a plain String: List would take one for an issue ID and let the header be selected.
+    struct ID: Hashable {
+        let grouping: IssueGrouping
+        let value: String   // empty for the issues without one
+    }
+    let id: ID
+    let title: String
+    let issues: [BeadsIssue]   // top-level rows, in the list's order
+
+    /// The rows that match the filters, children included, as the count above the list has them.
+    var countText: String {
+        issueCountText(total: matching, topLevel: issues.filter { !$0.isContext }.count)
+    }
+    var matching: Int {
+        func count(_ list: [BeadsIssue]) -> Int {
+            list.reduce(0) { $0 + ($1.isContext ? 0 : 1) + count($1.children ?? []) }
+        }
+        return count(issues)
+    }
+}
+
+/// The order statuses are listed in, by the Status sort and grouping.
+private let statusOrder = ["in_progress", "open", "blocked", "deferred", "closed"]
+
+private func statusDisplayName(_ status: String) -> String {
+    switch status {
+    case "open": return "Open"
+    case "in_progress": return "In Progress"
+    case "blocked": return "Blocked"
+    case "deferred": return "Deferred"
+    case "closed": return "Closed"
+    default: return status
+    }
+}
+
+/// Divides the top-level rows of `tree` into sections, keeping their order. Children stay under
+/// their parent, whose own value picks the section. An issue is listed under each of its labels.
+/// Types are in the order of `types` and statuses in `statusOrder`, with any others after them;
+/// assignees and labels are alphabetical. Issues without a value come last.
+func groupedIssues(_ tree: [BeadsIssue], by grouping: IssueGrouping, types: [String]) -> [IssueGroup] {
+    func keys(_ issue: BeadsIssue) -> Set<String> {
+        switch grouping {
+        case .none:     return []
+        case .type:     return [issue.issueType ?? ""]
+        case .status:   return [issue.status]
+        case .assignee: return [issue.assignee ?? ""]
+        case .label:
+            let labels = Set(issue.labels ?? [])
+            return labels.isEmpty ? [""] : labels
+        }
+    }
+    func title(_ key: String) -> String {
+        if key.isEmpty { return "No \(grouping.rawValue.lowercased())" }
+        switch grouping {
+        case .type:   return key.capitalized
+        case .status: return statusDisplayName(key)
+        default:      return key
+        }
+    }
+    var sections: [String: [BeadsIssue]] = [:]
+    for issue in tree {
+        for key in keys(issue) { sections[key, default: []].append(issue) }
+    }
+    let order = grouping == .type ? types : grouping == .status ? statusOrder : []
+    func rank(_ key: String) -> Int { key.isEmpty ? .max : order.firstIndex(of: key) ?? order.count }
+    return sections.keys.sorted { a, b in
+        let ra = rank(a), rb = rank(b)
+        if ra != rb { return ra < rb }
+        let byName = a.localizedStandardCompare(b)
+        return byName != .orderedSame ? byName == .orderedAscending : a < b
+    }.map { IssueGroup(id: .init(grouping: grouping, value: $0), title: title($0), issues: sections[$0] ?? []) }
+}
+
 /// Comments fetched for one issue, and the issue's `updated_at` at the time.
 private struct FetchedComments {
     let updatedAt: String
@@ -98,6 +182,8 @@ struct IssueListView: View {
 
     /// Displayed tree: the workspace store's issues after local filters and nesting.
     @State private var issues:       [BeadsIssue] = []
+    /// `issues` in sections; empty when the list isn't grouped.
+    @State private var issueGroups:  [IssueGroup] = []
     /// The displayed issues that match the filters, children included, and those of them that have
     /// no parent row. The dimmed parents (`isContext`) count in neither.
     @State private var totalIssueCount = 0
@@ -146,6 +232,7 @@ struct IssueListView: View {
     @State private var bdTypes: [String] = []
     @SceneStorage("searchScope") private var searchScope: SearchScope = .title
     @SceneStorage("issueSort") private var issueSort: IssueSort = .priority
+    @SceneStorage("issueGrouping") private var issueGrouping: IssueGrouping = .none
     @FocusState private var searchFocused: Bool
     // Detail panel review bar: find-in-details term and "Needs you" mode
     @State private var panelFind: String = ""
@@ -156,7 +243,7 @@ struct IssueListView: View {
     @State private var needsYouIDs: Set<String> = []
     @State private var showReviewSettings = false
     @State private var showRefreshError = false
-    /// Bumped when the user changes the search, scope, sort or a filter, to scroll the list to the top.
+    /// Bumped when the user changes the search, scope, sort, grouping or a filter, to scroll the list to the top.
     @State private var scrollToTopTick = 0
     @FocusState private var panelFindFocused: Bool
     @State private var reviewBarWidth: CGFloat = 400   // measured; decides where the match controls go
@@ -247,8 +334,7 @@ struct IssueListView: View {
             return newestFirst { latest[$0.id] ?? $0.updatedAt }
         case .created:  return newestFirst { $0.createdAt ?? "" }
         case .status:
-            let order = ["in_progress", "open", "blocked", "deferred", "closed"]
-            func rank(_ s: String) -> Int { order.firstIndex(of: s) ?? order.count }
+            func rank(_ s: String) -> Int { statusOrder.firstIndex(of: s) ?? statusOrder.count }
             // `flat` is in priority order; the index keeps that order within a status.
             return flat.enumerated().sorted { a, b in
                 let ra = rank(a.element.status), rb = rank(b.element.status)
@@ -394,6 +480,7 @@ struct IssueListView: View {
         .onChange(of: selectedLabels)     { _ in applyLocalFilters(); scrollToTopTick += 1 }
         .onChange(of: titleSearch)        { _ in applyLocalFilters(); scrollToTopTick += 1 }
         .onChange(of: issueSort)          { _ in applyLocalFilters(); scrollToTopTick += 1 }
+        .onChange(of: issueGrouping)      { _ in applyLocalFilters(); scrollToTopTick += 1 }
         .onChange(of: selectedIDs) { newSelection in
             // Persist selection to SceneStorage
             selectedIDsJSON = encodeIDSet(newSelection)
@@ -548,8 +635,22 @@ struct IssueListView: View {
         } else {
             ScrollViewReader { proxy in
                 List(selection: $selectedIDs) {
-                    ForEach(issues) { issue in
-                        issueTreeNode(issue)
+                    if issueGroups.isEmpty {
+                        ForEach(issues) { issue in
+                            issueTreeNode(issue)
+                        }
+                    } else {
+                        // Grouped by label, an issue can have a row in several sections. They share
+                        // its selection and expansion.
+                        ForEach(issueGroups) { group in
+                            Section {
+                                ForEach(group.issues) { issue in
+                                    issueTreeNode(issue)
+                                }
+                            } header: {
+                                groupHeader(group)
+                            }
+                        }
                     }
                 }
                 .listStyle(.plain)
@@ -560,13 +661,28 @@ struct IssueListView: View {
                 })
                 .focused($listFocused)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                // A search/filter/sort change can add rows above the viewport; show the results
+                // A search/filter/sort/grouping change can add rows above the viewport; show the results
                 // from the top. Live store updates don't bump the tick, so they keep position.
                 .onChange(of: scrollToTopTick) { _ in
-                    if let first = issues.first?.id { proxy.scrollTo(first, anchor: .top) }
+                    // By the first section when grouped: its first row would hide the header.
+                    if let first = issueGroups.first?.id {
+                        proxy.scrollTo(first, anchor: .top)
+                    } else if let first = issues.first?.id {
+                        proxy.scrollTo(first, anchor: .top)
+                    }
                 }
             }
         }
+    }
+
+    private func groupHeader(_ group: IssueGroup) -> some View {
+        HStack(spacing: 6) {
+            Text(group.title).font(.subheadline).fontWeight(.semibold)
+            Text("\(group.matching)").font(.caption).foregroundStyle(.secondary).monospacedDigit()
+        }
+        .help(group.countText)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(group.title), \(group.countText)")
     }
 
     /// Shown in place of the list while the first read of the comments runs, or if it failed.
@@ -929,7 +1045,7 @@ struct IssueListView: View {
             PriorityFilterMenu(selectedPriorities: setBinding($selectedPrioritiesJSON), isIgnored: isIDSearchIgnoringFilters)
             TypeFilterMenu(excludedTypes: setBinding($excludedTypesJSON), types: menuTypes, isIgnored: isIDSearchIgnoringFilters)
             LabelFilterMenu(selectedLabels: setBinding($selectedLabelsJSON), labels: menuLabels, isIgnored: isIDSearchIgnoringFilters)
-            SortMenu(sort: $issueSort)
+            SortMenu(sort: $issueSort, grouping: $issueGrouping)
             Spacer()
             HStack(spacing: 0) {
                 // Leading separator to visually separate from left-side filter menus
@@ -1227,17 +1343,6 @@ struct IssueListView: View {
         isChangingStatus = false
     }
 
-    private func statusDisplayName(_ status: String) -> String {
-        switch status {
-        case "open": return "Open"
-        case "in_progress": return "In Progress"
-        case "blocked": return "Blocked"
-        case "deferred": return "Deferred"
-        case "closed": return "Closed"
-        default: return status
-        }
-    }
-
     /// After a change made from this window: when live, the change's own journal event
     /// updates the store, so there's nothing to re-read (see WorkspaceStore.expectOwnChange).
     private func refreshAfterOwnChange() {
@@ -1257,6 +1362,7 @@ struct IssueListView: View {
         let shown = addingContextParents(source) { passesLocalFilters($0, filters) }
         let tree = BeadsRunner.buildTree(sortedForDisplay(shown))
         issues = tree
+        issueGroups = groupedIssues(tree, by: issueGrouping, types: knownTypes)
         let validIDs = Set(shown.map(\.id))
         totalIssueCount = shown.filter { !$0.isContext }.count
         topLevelIssueCount = tree.filter { !$0.isContext }.count
@@ -1405,6 +1511,7 @@ private struct IssueRowSlot<Row: View>: View, Equatable {
 
 private struct SortMenu: View {
     @Binding var sort: IssueSort
+    @Binding var grouping: IssueGrouping
 
     var body: some View {
         Menu {
@@ -1412,14 +1519,19 @@ private struct SortMenu: View {
                 ForEach(IssueSort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.inline)
+            Picker("Group By", selection: $grouping) {
+                ForEach(IssueGrouping.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.inline)
         } label: {
-            Label(sort.rawValue, systemImage: "arrow.up.arrow.down")
+            Label(grouping == .none ? sort.rawValue : "\(sort.rawValue) \u{00B7} \(grouping.rawValue)",
+                  systemImage: "arrow.up.arrow.down")
                 .font(.subheadline)
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
         .controlSize(.regular)
-        .help("Sort the list (children are sorted within their parent)")
+        .help("Sort and group the list (children stay under their parent)")
     }
 }
 

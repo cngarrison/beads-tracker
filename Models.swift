@@ -126,7 +126,8 @@ struct BeadsIssue: Identifiable, Equatable {
     var description: String? = nil  // for local Description search
     var notes: String? = nil        // for local Notes search
     var createdAt: String? = nil    // ISO8601, for the Created sort
-    var labels: [String]? = nil     // for the label filter
+    var labels: [String]? = nil     // for the label filter and grouping
+    var assignee: String? = nil     // for grouping
     /// Doesn't match the list's filters or search; shown, dimmed, only because an issue under
     /// it does. Set by `addingContextParents`.
     var isContext = false

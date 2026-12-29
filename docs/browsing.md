@@ -15,7 +15,7 @@ under another. When nothing is nested, only the total is shown.
 When an issue matches the filters or search but its parent doesn't, the parent is still shown,
 dimmed and expanded, so you can see where the issue belongs. Dimmed parents aren't counted.
 
-## Filter and sort
+## Filter, sort and group
 
 The menus above the list filter by **status**, **priority**, **type** and **label**. The type
 menu lists the types `bd` accepts for the repository, including custom ones set with
@@ -31,6 +31,16 @@ the list by:
 
 Children are sorted the same way within their parent.
 
+**Group By**, in the same menu, divides the list into sections by **Type**, **Status**,
+**Assignee** or **Label**, with the sort applied within each. A section's header shows how many of
+its issues match the filters, children included.
+
+- Children stay under their parent, in the parent's section. Grouped by status, an In Progress
+  child of an open epic is under Open. A dimmed parent is in the section for its own value.
+- Grouped by label, an issue is listed under each of its labels, so the sections can add up to
+  more than the count above the list.
+- Issues without a type, assignee or label are in a last section, such as **No label**.
+
 ## Search
 
 Click the search field or press `⌘F`. The menu beside it picks what to search:
@@ -43,7 +53,7 @@ Click the search field or press `⌘F`. The menu beside it picks what to search:
 - **ID**: type one or more IDs separated by spaces or commas. Matching issues are shown
   whatever their status, priority, type or labels; the filter menus dim while they are ignored.
 
-Each window remembers its filters, search scope and search text when you quit and reopen the
+Each window remembers its filters, sort, grouping, search scope and search text when you quit and reopen the
 app, so an ID search for the issues you are working on is still there next time. Clear the
 search field to see the full list again.
 
