@@ -401,7 +401,8 @@ final class WorkspaceStore: ObservableObject {
                           description: r.description,
                           notes: r.notes,
                           createdAt: r.createdAt,
-                          labels: r.labels)
+                          labels: r.labels,
+                          assignee: r.assignee)
     }
 
     // MARK: Detail

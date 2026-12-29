@@ -49,6 +49,28 @@ import Foundation
         check(topLevel(["open", "in_progress"]), 2)
     }
 
+    test("IssueListView: grouping keeps children under their parent, in its section") {
+        let all = [sampleIssue("a"), sampleIssue("a.1", status: "in_progress", parent: "a"), sampleIssue("b", status: "in_progress"),
+                   sampleIssue("c", status: "closed"), sampleIssue("c.1", parent: "c"), sampleIssue("d")]
+        let shown = addingContextParents(all) { $0.status != "closed" }
+        let groups = groupedIssues(BeadsRunner.buildTree(shown), by: .status, types: [])
+        check(groups.map(\.title), ["In Progress", "Open", "Closed"])
+        check(groups.map { $0.issues.map(\.id) }, [["b"], ["a", "d"], ["c"]])
+        check(groups.map(\.matching), [1, 3, 1])   // not c, a dimmed parent
+        check(groups[1].countText, "3 issues \u{00B7} 2 top-level")
+        check(groupedIssues(BeadsRunner.buildTree(shown), by: .none, types: []).count, 0)
+    }
+
+    test("IssueListView: an issue is grouped under each of its labels, and those without one come last") {
+        var both = sampleIssue("a"), one = sampleIssue("b"), blank = sampleIssue("c")
+        both.labels = ["ui", "docs"]
+        one.labels = ["ui"]
+        blank.labels = []
+        let groups = groupedIssues([both, one, blank, sampleIssue("d")], by: .label, types: [])
+        check(groups.map(\.title), ["docs", "ui", "No label"])
+        check(groups.map { $0.issues.map(\.id) }, [["a"], ["a", "b"], ["c", "d"]])
+    }
+
     test("IssueListView: an ID search takes several IDs, in any case") {
         check(idMatches("bt-ah4.1", query: "BT-AH4"), true)
         check(idMatches("bt-ah4.1", query: "bt-xyz, ah4.1"), true)
