@@ -48,6 +48,23 @@ replies open at once; `⌘↵` and `Esc` apply to the one you are typing in.
 Replies only ever add to Notes; nothing else in the issue changes, and you don't need to open
 the edit sheet. (With the Claude brief, an answer can also make a change you tick; see below.)
 
+## Ask Claude about an item
+
+An item may mention something without saying where it is, such as "Question 2 in the design
+note". Click **Ask Claude** on the item, then press `Return` to send the question already filled
+in, *Which document or file does this refer to?*, or type your own first.
+
+Claude reads the issue and answers in a sentence or two, with any documents it found listed
+below: **Open** a file or web page, **Show in Finder**, or **Copy** the path. Files are looked for
+in the repository folder. Scripts, folders and other files that aren't plain documents are only
+shown in the Finder.
+
+It is one question and one answer: Claude sees this issue and the titles of the issues linked to
+it, not the files or the other issues' text, and doesn't remember earlier questions. If the
+document isn't named in the issue, Claude says so, and may suggest a linked issue to look in.
+Nothing is added to the issue. This needs an API key (see [Settings](#settings)), but works with
+the built-in rules too.
+
 ## The Claude brief
 
 With Claude chosen in the settings, the Needs you box becomes a **Brief**:
@@ -90,10 +107,10 @@ The gear on the review bar holds the review settings:
 - **Sign replies as**: your initials. By default, the initials of your macOS account name.
 - **Find questions and decisions with**: the **built-in rules** or **Claude**.
 - **Anthropic API key**: needed for Claude, here, in the create sheet's **Describe** mode and
-  in **Describe changes** on a card (see
+  in **Ask Claude** and **Describe changes** on a card (see
   [Creating and editing issues](creating-and-editing.md#describing-an-issue-in-your-own-words)).
   It is kept in your Keychain; **Remove** deletes it. Model, Effort and Output limit apply to
-  both.
+  all of them.
 - **Model**: Claude Haiku (`claude-haiku-5-5`) by default. The menu lists the models your key
   can use, so a newer model needs no app update.
 - **Effort**: how much Claude thinks before writing; `low` by default. Lower is faster and

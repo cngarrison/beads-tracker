@@ -1654,6 +1654,8 @@ struct IssueDetailCard: View {
     /// The draft just opened from this card, whose editor takes the focus.
     @State private var openedReply: ObjectIdentifier? = nil
     @State private var describingChanges = false
+    /// The Needs-you item (`ReviewItem.id`) whose quick chat is open.
+    @State private var askingAbout: String? = nil
     @AppStorage("replyInitials") private var storedInitials: String = ""
     @AppStorage("needsYouSource") private var needsYouSource: String = "rules"
     @ObservedObject private var ai = NeedsYouAI.shared
@@ -2119,7 +2121,9 @@ struct IssueDetailCard: View {
                                      canReply: workingDirectory != nil,
                                      draft: Binding(get: { ai.draft(issueID, item.id) },
                                                     set: { ai.setDraft($0, issueID, item.id) }),
-                                     changes: optionChanges)
+                                     changes: optionChanges,
+                                     onAsk: askAction(item))
+                    quickChat(item)
                 }
                 if !answered.isEmpty {
                     DisclosureGroup(isExpanded: $showAnswered) {
@@ -2148,12 +2152,27 @@ struct IssueDetailCard: View {
                         ReviewItemRow(item: item,
                                       answered: isAnswered(item, notes: detail.notes),
                                       isReplying: draft != nil || workingDirectory == nil,
-                                      onReply: { openReply(to: item) })
+                                      onReply: { openReply(to: item) },
+                                      onAsk: askAction(item))
+                        quickChat(item).padding(.leading, 22)
                         if let draft {
                             replyEditor(draft).padding(.leading, 22)
                         }
                     }
                 }
+    }
+
+    private func askAction(_ item: ReviewItem) -> (() -> Void)? {
+        guard workingDirectory != nil else { return nil }
+        return { askingAbout = askingAbout == item.id ? nil : item.id }
+    }
+
+    @ViewBuilder
+    private func quickChat(_ item: ReviewItem) -> some View {
+        if askingAbout == item.id, let dir = workingDirectory {
+            QuickChatPanel(item: item, detail: detail, workingDirectory: dir, initials: replyInitials(storedInitials),
+                           onClose: { askingAbout = nil })
+        }
     }
 
     /// The Record button and the brief's timing line.
