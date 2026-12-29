@@ -47,7 +47,11 @@ document that isn't written in the text sent is dropped.
 6. **Refresh.** When those Notes arrive (via the live events stream), the brief is remade, and
    the items you answered should drop out.
 
-Briefs are kept in memory per issue for the life of the app; nothing is written to disk except
+Briefs are kept in memory per issue for the life of the app. A brief with answers drafted but not
+yet recorded is also saved in the app's settings (`briefDrafts`) with those answers, since a new
+brief may word its questions differently and the answers would not match it; it is removed once
+they are recorded or cleared. When a brief is remade, an answer whose question is no longer open
+becomes a reply draft (`NeedsYouAI.show`). Otherwise nothing is written to disk except
 the log line and the saved request/response described under
 [Saved requests and responses](#saved-requests-and-responses) and [Timing and logs](#timing-and-logs).
 

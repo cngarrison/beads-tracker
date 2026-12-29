@@ -9,7 +9,7 @@ import Security
 
 // MARK: - Review items
 
-enum ReviewItemKind: String {
+enum ReviewItemKind: String, Codable {
     case question, decision
 }
 
@@ -17,7 +17,7 @@ enum ReviewItemKind: String {
 /// bead; the detail card highlights every rendered block that contains it. The other fields
 /// come only from Claude's brief: the question rewritten in plain words, its background, and
 /// the choices it offers.
-struct ReviewItem: Identifiable, Hashable {
+struct ReviewItem: Identifiable, Hashable, Codable {
     let section: String   // one of `reviewSectionNames`
     let kind: ReviewItemKind
     let quote: String
@@ -41,7 +41,7 @@ struct ReviewItem: Identifiable, Hashable {
     }
 }
 
-struct ReviewOption: Hashable {
+struct ReviewOption: Hashable, Codable {
     let label: String
     let detail: String
     /// Updates Claude suggests making to the issue when this option is picked, unchecked: the
@@ -50,7 +50,7 @@ struct ReviewOption: Hashable {
 }
 
 /// One issue update Claude suggests for a brief option, as Claude returned it.
-struct SuggestedChange: Hashable {
+struct SuggestedChange: Hashable, Codable {
     let kind: String
     let value: String
     let reason: String
@@ -60,7 +60,7 @@ struct SuggestedChange: Hashable {
 }
 
 /// Claude's plain-language rewrite of an issue for review.
-struct ReviewBrief {
+struct ReviewBrief: Codable {
     let summary: String
     let points: [String]
     let items: [ReviewItem]
@@ -68,7 +68,7 @@ struct ReviewBrief {
 }
 
 /// Where the time went making one brief, to tell the app, the network and the model apart.
-struct BriefTiming {
+struct BriefTiming: Codable {
     let model: String
     let effort: String
     let maxTokens: Int
@@ -893,7 +893,7 @@ enum AnthropicReview {
 }
 
 /// A not-yet-recorded answer to one brief item.
-struct DraftAnswer {
+struct DraftAnswer: Codable {
     var choice: String? = nil
     var comment = ""
     /// Summaries of the chosen option's suggested updates the user unticked.
@@ -911,13 +911,23 @@ struct DraftAnswer {
 /// Claude's briefs, one per issue, plus the answers being drafted against them. A brief is
 /// made once and then kept when the issue changes; the card says it is out of date and
 /// Refresh asks again. Recording answers remakes it as soon as the new Notes arrive.
+///
+/// Drafted answers are saved to UserDefaults as they are written, each issue's with the brief
+/// they answer: a brief made afresh words its questions differently, so they wouldn't match it.
 @MainActor
 final class NeedsYouAI: ObservableObject {
     static let shared = NeedsYouAI()
+    private static let defaultsKey = "briefDrafts"
 
-    private struct Stored {
+    private struct Stored: Codable {
         let brief: ReviewBrief
         let contentKey: String
+    }
+
+    private struct Saved: Codable {
+        let workspace: String
+        let stored: Stored
+        let drafts: [String: DraftAnswer]
     }
 
     @Published private var briefs: [String: Stored] = [:]        // by issue id
@@ -925,14 +935,41 @@ final class NeedsYouAI: ObservableObject {
     private var loadingSince: [String: Date] = [:]
     @Published private var errors: [String: ReviewError] = [:]
     @Published private var drafts: [String: [String: DraftAnswer]] = [:]   // issue id -> item id
+    private var draftWorkspaces: [String: String] = [:]          // issue id -> where it was answered
     /// Issues whose brief is remade when their content next changes (answers just recorded).
     private var refreshOnChange: Set<String> = []
+    private var recording: Set<String> = []
 
+    init() {
+        guard let data = UserDefaults.standard.object(forKey: Self.defaultsKey) as? Data,
+              let saved = try? JSONDecoder().decode([String: Saved].self, from: data) else { return }
+        briefs = saved.mapValues(\.stored)
+        drafts = saved.mapValues(\.drafts)
+        draftWorkspaces = saved.mapValues(\.workspace)
+    }
+
+    private func saveDrafts() {
+        var saved: [String: Saved] = [:]
+        for (issueID, answers) in drafts {
+            let written = answers.filter { !$0.value.text.isEmpty }
+            guard !written.isEmpty, let stored = briefs[issueID], let workspace = draftWorkspaces[issueID] else { continue }
+            saved[issueID] = Saved(workspace: workspace, stored: stored, drafts: written)
+        }
+        if saved.isEmpty {
+            UserDefaults.standard.removeObject(forKey: Self.defaultsKey)
+        } else if let data = try? JSONEncoder().encode(saved) {
+            UserDefaults.standard.set(data, forKey: Self.defaultsKey)
+        }
+    }
+
+    /// The same for the same content after a relaunch too (unlike Hasher), as it is saved.
     func contentKey(for d: BeadsIssueDetail) -> String {
-        var h = Hasher()
-        h.combine(d.title)
-        for (name, text) in reviewSections(d) { h.combine(name); h.combine(text) }
-        return String(h.finalize())
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325   // FNV-1a
+        for text in [d.title] + reviewSections(d).flatMap({ [$0.0, $0.1] }) {
+            for byte in text.utf8 { hash = (hash ^ UInt64(byte)) &* 0x100_0000_01b3 }
+            hash = (hash ^ 0xff) &* 0x100_0000_01b3   // a byte UTF-8 never has, between texts
+        }
+        return String(hash, radix: 16)
     }
 
     func brief(for d: BeadsIssueDetail) -> ReviewBrief? { briefs[d.id]?.brief }
@@ -986,13 +1023,42 @@ final class NeedsYouAI: ObservableObject {
                                                             apiKey: apiKey)
                 brief.timing?.total = Date().timeIntervalSince(started)
                 if let timing = brief.timing { BTLog.log("\(id) \(timing.logLine)", category: "brief") }
-                briefs[id] = Stored(brief: brief, contentKey: key)
+                while recording.contains(id) { try? await Task.sleep(nanoseconds: 100_000_000) }
+                show(brief, for: d, contentKey: key)
             } catch {
                 errors[id] = (error as? ReviewError) ?? ReviewError(message: error.localizedDescription)
             }
             loading.remove(id)
             loadingSince[id] = nil
         }
+    }
+
+    /// Set while an issue's answers are being added to Notes. A new brief waits for it, so it
+    /// can't move an answer to a reply that is already on its way to Notes.
+    func setRecording(_ issueID: String, _ on: Bool) {
+        if on { recording.insert(issueID) } else { recording.remove(issueID) }
+    }
+
+    /// Replaces the issue's brief (internal for tests). A drafted answer whose question is no
+    /// longer open in the new one, or whose picked option it no longer offers, becomes a reply on
+    /// the card, naming the question it was written for, so it can still be added to Notes or dropped.
+    func show(_ brief: ReviewBrief, for d: BeadsIssueDetail, contentKey: String,
+              replies: ReplyDraftStore? = nil) {
+        let replies = replies ?? .shared
+        let old = briefs[d.id]?.brief.items ?? []
+        let open = brief.items.filter { !isAnswered($0, notes: d.notes) }
+        for item in old {
+            let choice = drafts[d.id]?[item.id]?.choice
+            if open.contains(where: { new in
+                new.id == item.id && (choice == nil || new.options.contains { $0.label == choice })
+            }) { continue }
+            guard let draft = drafts[d.id]?.removeValue(forKey: item.id), !draft.text.isEmpty,
+                  let workspace = draftWorkspaces[d.id] else { continue }
+            let reply = replies.open(workspace: workspace, issueID: d.id, item: item.id, ref: item.replyRef, label: item.label)
+            reply.text = reply.isBlank ? draft.text : reply.text + "\n" + draft.text
+        }
+        briefs[d.id] = Stored(brief: brief, contentKey: contentKey)
+        saveDrafts()
     }
 
     /// The fields an option's suggested updates can change, as they are now.
@@ -1012,12 +1078,15 @@ final class NeedsYouAI: ObservableObject {
         drafts[issueID]?[itemID] ?? DraftAnswer()
     }
 
-    func setDraft(_ draft: DraftAnswer, _ issueID: String, _ itemID: String) {
+    func setDraft(_ draft: DraftAnswer, _ issueID: String, _ itemID: String, workspace: String) {
         drafts[issueID, default: [:]][itemID] = draft
+        draftWorkspaces[issueID] = workspace
+        saveDrafts()
     }
 
     func clearDrafts(_ issueID: String, _ itemIDs: [String]) {
         for itemID in itemIDs { drafts[issueID]?[itemID] = nil }
+        saveDrafts()
     }
 }
 

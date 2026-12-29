@@ -88,4 +88,68 @@ import Foundation
         check(store.open(workspace: "/w", issueID: "x-1") === note, true)
         store.remove(note)
     }
+
+    test("ReviewTools: drafted answers to a brief are kept with it across a relaunch") {
+        let detail = try briefIssue()
+        let ai = NeedsYouAI()
+        let item = ReviewItem(section: "Notes", kind: .question, quote: "Q1. Keep it?", title: "Keep the default?",
+                              options: [ReviewOption(label: "Keep", detail: "")], label: "Q1.")
+        ai.show(ReviewBrief(summary: "S", points: [], items: [item]), for: detail, contentKey: ai.contentKey(for: detail))
+        ai.setDraft(DraftAnswer(choice: "Keep", comment: "for now"), "x-1", item.id, workspace: "/w")
+
+        let relaunched = NeedsYouAI()   // reads what was saved, as after a quit
+        check(relaunched.brief(for: detail)?.items, [item])
+        check(relaunched.isStale(detail), false)
+        check(relaunched.draft("x-1", item.id).text, "Keep. for now")
+        check(relaunched.isStale(try briefIssue(notes: "Changed")), true)
+
+        relaunched.clearDrafts("x-1", [item.id])
+        check(NeedsYouAI().brief(for: detail) == nil, true)   // a brief is saved only for its answers
+    }
+
+    test("ReviewTools: an answer whose question a new brief no longer asks becomes a reply") {
+        let detail = try briefIssue()
+        let ai = NeedsYouAI(), replies = ReplyDraftStore()
+        let kept = ReviewItem(section: "Notes", kind: .question, quote: "Q1. Keep it?", label: "Q1.")
+        let gone = ReviewItem(section: "Notes", kind: .question, quote: "Q2. Which one?", title: "Which one?", label: "Q2.")
+        ai.show(ReviewBrief(summary: "", points: [], items: [kept, gone]), for: detail, contentKey: "1", replies: replies)
+        ai.setDraft(DraftAnswer(comment: "Yes"), "x-1", kept.id, workspace: "/w")
+        ai.setDraft(DraftAnswer(choice: "The first"), "x-1", gone.id, workspace: "/w")
+
+        ai.show(ReviewBrief(summary: "", points: [], items: [kept]), for: detail, contentKey: "2", replies: replies)
+        check(ai.draft("x-1", kept.id).text, "Yes")
+        check(ai.draft("x-1", gone.id).text, "")
+        let moved = replies.drafts(workspace: "/w", issueID: "x-1")
+        check(moved.map(\.text), ["The first"])
+        check(moved.first?.ref, "Which one?")
+        check(moved.first?.label, "Q2.")
+
+        moved.forEach(replies.remove)
+        ai.clearDrafts("x-1", [kept.id])
+    }
+
+    test("ReviewTools: a picked option a new brief no longer offers becomes a reply") {
+        let detail = try briefIssue()
+        let ai = NeedsYouAI(), replies = ReplyDraftStore()
+        func brief(_ option: String) -> ReviewBrief {
+            ReviewBrief(summary: "", points: [], items: [
+                ReviewItem(section: "Notes", kind: .question, quote: "Q1. Keep it?",
+                           options: [ReviewOption(label: option, detail: "")], label: "Q1.")])
+        }
+        let id = brief("Keep").items[0].id
+        ai.show(brief("Keep"), for: detail, contentKey: "1", replies: replies)
+        ai.setDraft(DraftAnswer(choice: "Keep"), "x-1", id, workspace: "/w")
+        ai.show(brief("Keep"), for: detail, contentKey: "2", replies: replies)
+        check(ai.draft("x-1", id).choice, "Keep")   // still offered
+        ai.show(brief("Keep the default"), for: detail, contentKey: "3", replies: replies)
+        check(ai.draft("x-1", id).text, "")
+        let moved = replies.drafts(workspace: "/w", issueID: "x-1")
+        check(moved.map(\.text), ["Keep"])
+        moved.forEach(replies.remove)
+    }
+}
+
+private func briefIssue(notes: String = "Q1. Keep it? Q2. Which one?") throws -> BeadsIssueDetail {
+    let json = #"{"id": "x-1", "title": "T", "notes": "\#(notes)", "status": "open", "priority": 2, "updated_at": "2026-11-02T00:00:00Z"}"#
+    return try JSONDecoder().decode(BeadsIssueDetail.self, from: Data(json.utf8))
 }

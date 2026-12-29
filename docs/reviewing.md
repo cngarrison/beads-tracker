@@ -88,6 +88,11 @@ You can also answer in plain words with
 [Describe changes](creating-and-editing.md#describing-changes-in-your-own-words): it adds a reply
 for each of the brief's open questions that your request answers.
 
+Answers you have picked or typed but not recorded are kept, along with their brief, if you
+select another issue or quit. If a new brief no longer asks a question you had answered, or
+no longer offers the option you picked, your answer is moved to an open [reply](#reply-in-notes) on the card, naming the question: add it to
+Notes or cancel it. (A change that was ticked under the option isn't carried over.)
+
 A brief is made once per issue. If the issue changes some other way, the brief says it is out
 of date; click ↺ or **Refresh** to make a new one.
 
